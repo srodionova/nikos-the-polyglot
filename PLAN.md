@@ -20,7 +20,7 @@ Telegram bot for memorizing foreign-language words. Greek first, other languages
 | Flashcard + self-grade | New cards | User taps Again / Hard / Good / Easy |
 | Multiple choice | Early learning | Correct → Good, wrong → Again |
 | Fill the gap | Intermediate | Correct → Good, wrong → Again |
-| Type the answer | Mature cards | Exact → Good/Easy, accent typo → Hard, wrong → Again |
+| Type the answer | Mature cards | Exact → Good, accent/typo/article/wrong form → Hard, wrong → Again ("I was right" → Good) |
 
 ## Greek card templates
 
@@ -36,5 +36,6 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **2. Data model** — `Word` (lemma, part of speech, translation, examples, forms as JSON), `ReviewCard` (FSRS state per word × direction), `ReviewLog` (answer history). Alembic migrations run on startup.
 - [x] **3. Add-word flow** — send any form (or a native-language word) → Agent SDK builds the card → preview with Save / Regenerate / Edit (free-text correction) / Discard → duplicate check by lemma + part of speech.
 - [x] **4. Review v1** — `/review` with flashcard mode + FSRS scheduling; rating buttons show the next interval; daily new-card limit; recall direction unlocks the day after recognition; siblings never shown on the same day.
-- [ ] **5. Review v2** — multiple choice, fill the gap, type the answer; mode selection by maturity.
+- [x] **5. Review v2** — multiple choice, fill the gap, type the answer; mode picked by FSRS stability and direction (recognition stays multiple choice); forgiving grading (accents/typo/article/form → Hard) with an "I was right" override.
+- [x] **5b. Practice** — `/practice`: rounds of 10 random words in a chosen mode (mixed, multiple choice, fill the gap, typing); scored, never touches the schedule.
 - [ ] **6. Polish** — `/stats`, `/list`, delete/edit cards, daily due-card reminders.

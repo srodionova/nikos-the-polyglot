@@ -13,7 +13,8 @@ from language_learning_bot.services.dictionary.store import DictionaryStore
 
 async def _on_startup(application: Application) -> None:
     await application.bot.set_my_commands([
-        BotCommand("review", "Practice your words"),
+        BotCommand("review", "Review words that are due"),
+        BotCommand("practice", "Quiz yourself in a mode you pick"),
         BotCommand("settings", "Change languages"),
     ])
 
@@ -38,6 +39,8 @@ def build_application() -> Application:
 
     application.add_handlers(start.handlers)
     application.add_handlers(review.handlers)
+    # Typed quiz answers are checked first; anything else falls through to the add-word flow
+    application.add_handlers(review.text_handlers, group=review.TEXT_HANDLER_GROUP)
     # Last: catches any text message that isn't a command
     application.add_handlers(add_word.handlers)
 

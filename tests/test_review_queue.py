@@ -16,6 +16,7 @@ def make_word(lemma: str, added: datetime = NOW - timedelta(days=1)) -> Word:
     word = Word(
         id=word_id, user_id=1, language="el", native_language="en", lemma=lemma,
         part_of_speech=PartOfSpeech.NOUN, translation=lemma, created_at=added,
+        forms={}, examples=[],
     )
     word.review_cards = [
         ReviewCard(

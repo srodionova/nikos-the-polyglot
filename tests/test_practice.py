@@ -1,0 +1,181 @@
+"""/practice: round planning and full rounds; nothing may touch the review schedule."""
+
+import random
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy import select
+
+from language_learning_bot.bot.handlers import review
+from language_learning_bot.bot.keyboards import review as kb
+from language_learning_bot.models import Direction, QuizMode, ReviewCard
+from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
+from test_review_flow import (  # noqa: F401  (fixtures)
+    GRAFO_EXAMPLE,
+    TELEGRAM_ID,
+    add_words,
+    challenge,
+    context,
+    logs,
+    screen,
+    sessionmaker,
+    tap,
+    type_answer,
+)
+from test_review_queue import make_word
+
+
+def cards_of(*words):
+    return [card for word in words for card in word.review_cards]
+
+
+def with_example(word):
+    word.examples = [GRAFO_EXAMPLE]
+    return word
+
+
+# --- planning -------------------------------------------------------------------------------
+
+def test_typing_round_uses_recall_cards_one_per_word():
+    words = [make_word(f"λέξη{i}") for i in range(3)]
+
+    items = plan_round(cards_of(*words), PracticeMode.TYPING, random.Random(1))
+
+    assert len(items) == 3
+    assert {card.word_id for card, _ in items} == {word.id for word in words}
+    assert all(card.direction == Direction.RECALL and mode == QuizMode.TYPING for card, mode in items)
+
+
+def test_round_is_capped():
+    words = [make_word(f"λέξη{i}") for i in range(15)]
+
+    assert len(plan_round(cards_of(*words), PracticeMode.MIXED, random.Random(1))) == 10
+
+
+def test_fill_gap_only_uses_words_with_examples():
+    words = [with_example(make_word("γράφω")), make_word("τρώω")]
+
+    items = plan_round(cards_of(*words), PracticeMode.FILL_GAP, random.Random(1))
+
+    assert [card.word.lemma for card, _ in items] == ["γράφω"]
+
+
+@pytest.mark.parametrize(("mode", "count"), [
+    (PracticeMode.MULTIPLE_CHOICE, 3),  # needs 4 words
+    (PracticeMode.FILL_GAP, 5),         # no examples
+    (PracticeMode.TYPING, 0),
+])
+def test_not_enough_words(mode, count):
+    words = [make_word(f"λέξη{i}") for i in range(count)]
+
+    with pytest.raises(NotEnoughWords):
+        plan_round(cards_of(*words), mode, random.Random(1))
+
+
+def test_mixed_never_picks_impossible_modes():
+    words = [make_word(f"λέξη{i}") for i in range(2)]  # too few for multiple choice, no examples
+
+    items = plan_round(cards_of(*words), PracticeMode.MIXED, random.Random(1))
+
+    assert {mode for _, mode in items} == {QuizMode.TYPING}
+
+
+# --- rounds ---------------------------------------------------------------------------------
+
+async def start_practice(context, mode: PracticeMode) -> MagicMock:
+    update = MagicMock()
+    update.callback_query.data = kb.PRACTICE_PREFIX + mode.value
+    update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.message = MagicMock(chat_id=TELEGRAM_ID, message_id=700)
+    update.callback_query.answer = AsyncMock()
+    update.callback_query.edit_message_text = AsyncMock()
+    await review.on_practice_callback(update, context)
+    return update.callback_query
+
+
+async def schedule_snapshot(sessionmaker):
+    async with sessionmaker() as session:
+        cards = (await session.execute(select(ReviewCard).order_by(ReviewCard.id))).scalars()
+        return [(c.id, c.state, c.due, c.last_review, c.stability) for c in cards]
+
+
+async def test_menu(sessionmaker, context):
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock()
+
+    await review.practice_command(update, context)
+
+    keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
+    labels = [b.text for row in keyboard.inline_keyboard for b in row]
+    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing"]
+
+
+async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω")
+    before = await schedule_snapshot(sessionmaker)
+
+    query = await start_practice(context, PracticeMode.TYPING)
+    assert "Practice · 1 / 2" in screen(query)
+    assert challenge(context).mode == QuizMode.TYPING
+
+    # Answer the first one right, the second wrong
+    first = challenge(context)
+    lemma = first.expected
+    reply, consumed = await type_answer(context, lemma)
+    assert consumed
+    assert "✅ Correct" in reply
+    assert "next in" not in reply  # no schedule in practice
+    assert "Practice · 2 / 2" in reply
+
+    second = challenge(context)
+    await type_answer(context, "λάθος")
+    query = await tap(context, kb.NEXT, second.card_id)
+
+    assert "Practice done" in screen(query)
+    assert "Correct: 1 / 2" in screen(query)
+    assert await logs(sessionmaker) == []
+    assert await schedule_snapshot(sessionmaker) == before
+
+
+async def test_multiple_choice_round(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω", "πίνω", "παίζω")
+
+    await start_practice(context, PracticeMode.MULTIPLE_CHOICE)
+    current = challenge(context)
+    assert current.mode == QuizMode.MULTIPLE_CHOICE
+
+    query = await tap(context, kb.CHOOSE, current.card_id, current.correct_option)
+
+    assert "✅ Correct" in screen(query)
+    assert "Practice · 2 / 4" in screen(query)
+    assert await logs(sessionmaker) == []
+
+
+async def test_fill_gap_round(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω", examples=[GRAFO_EXAMPLE])
+
+    query = await start_practice(context, PracticeMode.FILL_GAP)
+
+    assert challenge(context).mode == QuizMode.FILL_GAP
+    assert "＿＿＿" in screen(query)
+
+
+async def test_not_enough_words_keeps_menu(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
+
+    query = await start_practice(context, PracticeMode.MULTIPLE_CHOICE)
+
+    assert "needs at least 4 words" in screen(query)
+    assert query.edit_message_text.await_args.kwargs["reply_markup"] is not None
+    assert review.SESSION_KEY not in context.user_data
+
+
+async def test_stop_practice(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω")
+    await start_practice(context, PracticeMode.TYPING)
+
+    query = await tap(context, kb.STOP)
+
+    assert "Practice stopped" in screen(query)
+    assert review.SESSION_KEY not in context.user_data

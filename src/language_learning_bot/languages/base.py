@@ -93,6 +93,10 @@ class LanguageProfile(ABC):
     def render(self, card: CardData) -> str:
         """Telegram HTML for a card."""
 
+    def split_article(self, text: str) -> tuple[str | None, str]:
+        """("the", "road") from "the road"; (None, text) for languages without articles."""
+        return None, text
+
     def headword(self, card: CardData) -> str:
         """How the word is shown on its own, e.g. with an article for nouns."""
         return card.lemma

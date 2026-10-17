@@ -24,7 +24,8 @@ def _summary(user: User) -> str:
         f"You're learning {STUDY_LANGUAGES[user.study_language].label}, "
         f"translations in {NATIVE_LANGUAGES[user.native_language].label}.\n\n"
         "Send me a word in any form to add it.\n"
-        "/review — practice your words\n"
+        "/review — review words that are due\n"
+        "/practice — quiz yourself in a mode you pick\n"
         "/settings — change languages"
     )
 

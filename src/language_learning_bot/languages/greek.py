@@ -76,6 +76,7 @@ _VERB_FIELDS = [
     EditableField("future", "Future"),
 ]
 _CLEAR_VALUES = {"-", "—", "–"}
+_ARTICLES = {"ο", "η", "το", "οι", "τα"}
 
 
 class Greek(LanguageProfile):
@@ -171,6 +172,12 @@ exact text of the word as it appears in the sentence.
             examples=response.examples,
             notes=notes or None,
         )
+
+    def split_article(self, text: str) -> tuple[str | None, str]:
+        first, _, rest = text.partition(" ")
+        if rest and first.lower() in _ARTICLES:
+            return first.lower(), rest
+        return None, text
 
     def headword(self, card: CardData) -> str:
         if card.part_of_speech is PartOfSpeech.NOUN:

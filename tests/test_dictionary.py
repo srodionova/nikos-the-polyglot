@@ -239,3 +239,106 @@ def test_verb_without_conjugation_table_gets_derived_future():
     card = greek.card_from_wiktionary(entry)
 
     assert card.forms == {"present": "βήχω", "aorist": "έβηξα", "future": "θα βήξω"}
+
+
+# --- modern-greek-inflexion fills gaps ----------------------------------------------------------
+
+def verb_entry(word, *head_forms, table=()):
+    return {
+        "word": word, "pos": "verb",
+        "forms": [{"form": form, "tags": tags} for form, tags in head_forms] + list(table),
+        "senses": [{"glosses": ["meaning"]}],
+    }
+
+
+def adjective_entry(word, table=()):
+    return {"word": word, "pos": "adj", "forms": list(table), "senses": [{"glosses": ["meaning"]}]}
+
+
+def test_verb_page_without_any_forms_gets_library_past_and_future():
+    card = greek.card_from_wiktionary(verb_entry("βήχω"))
+
+    assert card.forms == {"present": "βήχω", "aorist": "έβηξα", "future": "θα βήξω"}
+
+
+def test_imperfect_mislabeled_as_past_is_replaced():
+    card = greek.card_from_wiktionary(verb_entry("αρθρογραφώ", ("αρθρογραφούσα", ["past"])))
+
+    assert card.forms["aorist"] == "αρθρογράφησα"
+    assert card.forms["future"] == "θα αρθρογραφήσω"
+
+
+def test_form_with_latin_letter_is_replaced():
+    card = greek.card_from_wiktionary(verb_entry("κοινωνικοποιώ", ("κοινωνικοποίησa", ["past"])))  # Latin "a"
+
+    assert card.forms["aorist"] == "κοινωνικοποίησα"
+
+
+def test_imperfective_only_verb_is_not_given_an_invented_aorist():
+    # A conjugation table without perfective forms: the verb really has none (Wiktionary: ξέρω, περιπολώ)
+    entry = verb_entry(
+        "περιπολώ", ("περιπολούσα", ["imperfect"]),
+        table=[
+            {"form": "περιπολώ", "tags": ["active", "first-person", "present", "singular"], "source": "conjugation"},
+            {"form": "θα περιπολώ", "tags": ["active", "first-person", "future", "singular"], "source": "conjugation"},
+        ],
+    )
+
+    card = greek.card_from_wiktionary(entry)
+
+    assert card.forms == {"present": "περιπολώ", "aorist": "περιπολούσα", "future": "θα περιπολώ"}
+
+
+def test_broken_adjective_table_is_replaced():
+    glued = [
+        decl(f"τσιμεντένιος{ending}", gender, case, number)
+        for gender, endings in {
+            "masculine": ("", "", "", ""), "feminine": ("η", "η", "ες", "ες"), "neuter": ("ο", "ο", "α", "α"),
+        }.items()
+        for ending, (case, number) in zip(endings, [
+            ("nominative", "singular"), ("accusative", "singular"), ("nominative", "plural"), ("accusative", "plural"),
+        ])
+    ]
+
+    card = greek.card_from_wiktionary(adjective_entry("τσιμεντένιος", glued))
+
+    assert card.forms["feminine"]["nom_sg"] == "τσιμεντένια"
+    assert card.forms["masculine"]["acc_pl"] == "τσιμεντένιους"
+
+
+def test_adjective_without_table_gets_library_table():
+    card = greek.card_from_wiktionary(adjective_entry("άκοπος"))
+
+    assert card.forms["feminine"] == {"nom_sg": "άκοπη", "acc_sg": "άκοπη", "nom_pl": "άκοπες", "acc_pl": "άκοπες"}
+
+
+def test_indeclinable_adjective_gets_no_table():
+    assert greek.card_from_wiktionary(adjective_entry("οβάλ")).forms == {}
+
+
+def test_participle_like_adjective_table_is_not_considered_broken():
+    from language_learning_bot.languages.greek_wiktionary import _is_broken_table
+
+    table = {"masculine": {"nom_sg": "αποχρών", "acc_sg": "αποχρώντα", "nom_pl": "αποχρώντες", "acc_pl": "αποχρώντες"}}
+
+    assert not _is_broken_table("αποχρών", table)
+
+
+def test_library_variant_with_lemma_stress_wins():
+    from language_learning_bot.languages.greek_inflexion import _same_stress
+
+    assert _same_stress("τιτάνιος", {"τιτάνιους", "τιτανίους"}) == "τιτάνιους"
+    assert _same_stress("τιτάνιος", {"α", "β"}) is None
+
+
+def test_library_future_for_nasal_infix_verb():
+    card = greek.card_from_wiktionary(verb_entry("συλλαμβάνω", ("συνέλαβα", ["past"])))
+
+    assert card.forms["future"] == "θα συλλάβω"
+
+
+def test_library_future_with_dropped_prefix_is_rejected():
+    from language_learning_bot.languages.greek_wiktionary import _library_dependent
+
+    assert _library_dependent("επαναπροσδιορίζω", {"προσδιορίσω"}) is None
+    assert _library_dependent("μαθαίνω", {"μάθω"}) == "μάθω"

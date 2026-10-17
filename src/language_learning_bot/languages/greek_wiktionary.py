@@ -12,6 +12,7 @@ Inflected forms have their own entries whose senses carry "form_of" (e.g. έγρ
 
 import unicodedata
 
+from language_learning_bot.languages import greek_inflexion
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData, Example
 
@@ -76,7 +77,7 @@ def card_from_entry(entry: dict) -> CardData | None:
         case PartOfSpeech.NOUN:
             card_forms = _noun_forms(lemma, entry, senses, forms)
         case PartOfSpeech.ADJECTIVE:
-            card_forms = _adjective_forms(forms)
+            card_forms = _adjective_forms(lemma, forms)
         case _:
             card_forms = {}
 
@@ -129,24 +130,40 @@ def _verb_forms(lemma: str, forms: _Forms) -> dict[str, str]:
     first_singular = ("first-person", "singular")
 
     # Deponent verbs (έρχομαι) have no active forms, so fall back to passive ones
-    aorist = (
+    aorist = _greek_only(
         forms.head_form("past")
         or forms.find("active", "past", "perfective", *first_singular)
         or forms.find("past", "perfective", *first_singular)
     )
-    # Verbs without a perfective aspect (είμαι, έχω, ξέρω) only have the imperfect as past
-    # and θα + present as future; those are their textbook principal parts
-    past = aorist or forms.head_form("imperfect") or forms.find("imperfect", *first_singular)
+    if aorist and aorist.endswith("ούσα"):
+        # A contract verb's imperfect mislabeled as "past" (αρθρογραφούσα); aorists never end so
+        aorist = None
 
-    dependent = (
+    dependent = _greek_only(
         forms.find("active", "dependent", "perfective", *first_singular)
         or forms.find("dependent", "perfective", *first_singular)
         # Many pages have no conjugation table, only "(past έβηξα)"
         or (derive_dependent(lemma, aorist) if aorist else None)
     )
+
+    # Still missing on a page without any conjugation table: ask modern-greek-inflexion.
+    # (A page *with* a table but no aorist is a verb that genuinely has none, like ξέρω.)
+    if not forms.table and (not aorist or not dependent):
+        library_past, library_dependent = greek_inflexion.verb_parts(lemma)
+        if not dependent:
+            dependent = _library_dependent(lemma, library_dependent)
+        if not aorist:
+            aorist = _library_past(lemma, library_past, dependent)
+        if not dependent and aorist:
+            dependent = derive_dependent(lemma, aorist)
+
+    # Verbs without a perfective aspect (είμαι, έχω, ξέρω) only have the imperfect as past
+    # and θα + present as future; those are their textbook principal parts
+    past = aorist or _greek_only(forms.head_form("imperfect") or forms.find("imperfect", *first_singular))
+
     future = (
         f"θα {dependent}" if dependent
-        else forms.find("active", "future", *first_singular) or forms.find("future", *first_singular)
+        else _greek_only(forms.find("active", "future", *first_singular) or forms.find("future", *first_singular))
     )
 
     result = {"present": lemma}
@@ -155,6 +172,39 @@ def _verb_forms(lemma: str, forms: _Forms) -> dict[str, str]:
     if future:
         result["future"] = future
     return result
+
+
+def _greek_only(form: str | None) -> str | None:
+    """`form` unless it contains Latin letters (Wiktionary typos like κοινωνικοποίησa)."""
+    if form is None:
+        return None
+    return None if any("a" <= char.lower() <= "z" for char in form) else form
+
+
+def _library_dependent(lemma: str, variants: set[str]) -> str | None:
+    """The library's dependent form if unambiguous and starting like the lemma.
+
+    The check catches the library's occasional dropped prefixes (επαναπροσδιορίζω ->
+    προσδιορίσω) while allowing stems that lose their nasal infix (συλλαμβάνω -> συλλάβω,
+    μαθαίνω -> μάθω), so it compares all but the last four letters of the stem.
+    """
+    if len(variants) != 1:
+        return None
+    dependent = next(iter(variants))
+    stem = _lemma_stem(_strip_accents(lemma))
+    prefix = stem[:max(2, len(stem) - 4)]
+    return dependent if _strip_accents(dependent).startswith(prefix) else None
+
+
+def _library_past(lemma: str, variants: set[str], dependent: str | None) -> str | None:
+    """The library's past if unambiguous; among several, the one matching the known dependent form."""
+    if len(variants) == 1:
+        return next(iter(variants))
+    if dependent:
+        consistent = [past for past in variants if derive_dependent(lemma, past) == dependent]
+        if len(consistent) == 1:
+            return consistent[0]
+    return None
 
 
 def derive_dependent(lemma: str, aorist: str) -> str | None:
@@ -286,7 +336,32 @@ def _gender(entry: dict, senses: list[dict]) -> str | None:
     return None
 
 
-def _adjective_forms(forms: _Forms) -> dict[str, dict[str, str]]:
+def _adjective_forms(lemma: str, forms: _Forms) -> dict[str, dict[str, str]]:
+    """Wiktionary's table; the library's when Wiktionary's is missing or broken."""
+    table = _wiktionary_adjective_table(forms)
+    if table and not _is_broken_table(lemma, table):
+        return table
+    return greek_inflexion.adjective_table(lemma) or {}
+
+
+def _is_broken_table(lemma: str, table: dict[str, dict[str, str]]) -> bool:
+    """Wiktionary template glitches: ending glued to the whole lemma (τσιμεντένιοςη),
+    or accents missing although the lemma has one (αποδοτικη)."""
+    lemma_accented = _strip_accents(lemma) != lemma
+    for cells in table.values():
+        for form in cells.values():
+            # Only lemmas ending in -ς can have an ending glued on; participle-like
+            # adjectives (αποχρών -> αποχρώντα) legitimately start with the lemma
+            if lemma.endswith("ς") and form != lemma and form.startswith(lemma):
+                return True
+            if lemma_accented and _strip_accents(form) == form and len(form) > 3:
+                return True
+            if _greek_only(form) is None:
+                return True
+    return False
+
+
+def _wiktionary_adjective_table(forms: _Forms) -> dict[str, dict[str, str]]:
     table = {}
     for gender in ("masculine", "feminine", "neuter"):
         cells = {

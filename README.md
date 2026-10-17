@@ -87,3 +87,6 @@ src/language_learning_bot/
 
 Dictionary data comes from [Wiktionary](https://en.wiktionary.org/) (CC BY-SA 4.0),
 via the machine-readable extracts at [kaikki.org](https://kaikki.org/) (Wiktextract).
+Verb forms missing from Wiktionary and broken or missing adjective tables are generated with
+[modern-greek-inflexion](https://github.com/PicusZeus/modern-greek-inflexion) (MIT) when the
+dictionary is built.

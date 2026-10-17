@@ -424,6 +424,7 @@ dependencies = [
     { name = "alembic" },
     { name = "claude-agent-sdk" },
     { name = "fsrs" },
+    { name = "modern-greek-inflexion" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "python-telegram-bot", extra = ["job-queue"] },
@@ -442,6 +443,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.0" },
     { name = "claude-agent-sdk", specifier = ">=0.2.168" },
     { name = "fsrs", specifier = ">=6.3.2" },
+    { name = "modern-greek-inflexion", specifier = ">=2.0.7" },
     { name = "pydantic", specifier = ">=2.14.1" },
     { name = "python-dotenv", specifier = ">=1.2.3" },
     { name = "python-telegram-bot", extras = ["job-queue"], specifier = ">=22.8" },
@@ -580,6 +582,27 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/9e/2d/7c251e34207f6c51000312fc8839111ac45cfe02023f90b44e7f1051dd8e/mcp_types-2.3.0.tar.gz", hash = "sha256:d1e46549edb35ee19a94940fcee6d1addd7e589ab7ea92dda83f5d84781fc362", size = 65898, upload-time = "2026-10-02T22:06:57.863Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ce/48/32583066b155bb5d4507e7887dc88ee23118cc4de8e2a12870c49719e2a8/mcp_types-2.3.0-py3-none-any.whl", hash = "sha256:968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d", size = 69108, upload-time = "2026-10-02T22:06:54.099Z" },
+]
+
+[[package]]
+name = "modern-greek-accentuation"
+version = "1.0.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/cf/767f4aea571908328094a36775f30e6270e8f879a5c2fa06d4049c3d67cb/modern-greek-accentuation-1.0.7.tar.gz", hash = "sha256:3cdf8b7e6e2ce93295d528e79f60dcfa90fbd02828762d9c08b380bafeaecde0", size = 18298, upload-time = "2024-02-08T21:56:19.468Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/c4/862bc81b70006bcb38d250899470802e3ec78c4238a067f72a0a7060a852/modern_greek_accentuation-1.0.7-py3-none-any.whl", hash = "sha256:f2b0eb88291ba3f161d7b4f12b19746d8b9c663bbde79dc2774e366390be3cb2", size = 18601, upload-time = "2024-02-08T21:56:17.568Z" },
+]
+
+[[package]]
+name = "modern-greek-inflexion"
+version = "2.0.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "modern-greek-accentuation" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/79/80/4dd9bfbd90de535859dfccdd3065b0b91a68ec1c89aaaaf1db8a5bd45edf/modern_greek_inflexion-2.0.7.tar.gz", hash = "sha256:5525caeff6941e42653568814811d5c152722565f0c18c9747a5aca32c9b8756", size = 9432418, upload-time = "2024-06-26T11:40:42.069Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/b1/727a2011e7e8030d0cf525e716fcda00a211982d11141603a28c14822bdc/modern_greek_inflexion-2.0.7-py3-none-any.whl", hash = "sha256:26d14666aacc61ab0e878f9d970ac8c08adff39c78fdf3b255110f429215a121", size = 9741610, upload-time = "2024-06-26T11:40:38.534Z" },
 ]
 
 [[package]]

@@ -50,6 +50,7 @@ Pending database migrations are applied automatically on startup.
 | `/practice` | Quiz yourself on random words in a mode you pick; doesn't change the schedule |
 | `/list [search]` | Browse, search, edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |
+| `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |
 | `/reminders` | Daily reminder time and your time zone |
 | `/settings` | Study and translation languages |
 

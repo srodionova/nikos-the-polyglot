@@ -10,6 +10,7 @@ from language_learning_bot.bot.handlers import add_word
 from language_learning_bot.bot.keyboards import add_word as kb
 from language_learning_bot.languages.base import InvalidInput
 from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.repositories.missing_words import MissingWordRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.models import CardData
@@ -32,11 +33,12 @@ class FakeGenerator:
     def __init__(self, agent: bool = False):
         self.supports_feedback = agent
         self.supports_regenerate = agent
+        self.can_describe_unknown_words = agent
         self.calls = []
 
     async def generate(self, text, language, native, previous=None, feedback=None):
         self.calls.append(dict(text=text, previous=previous, feedback=feedback))
-        if text == "xyz":
+        if text.lower() == "xyz":
             raise InvalidInput("Not a Greek word", ["ξέρω"])
         if text == "καλά":
             return [KALA_ADVERB, KALOS]
@@ -316,3 +318,44 @@ async def test_not_onboarded_user_is_sent_to_start(engine, monkeypatch, context)
     await add_word.on_text(update, context)
 
     update.message.reply_text.assert_awaited_with("Let's set up your languages first: /start")
+
+
+# --- words not found ------------------------------------------------------------------------
+
+async def missing_words(sessionmaker) -> list[tuple[str, int]]:
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        return [(m.text, m.lookups) for m in await MissingWordRepository(session).list(user.id, "el")]
+
+
+async def test_word_not_in_dictionary_is_saved_for_later(sessionmaker, context):
+    status, _ = await send_word(context, "xyz")
+
+    assert "📝 Saved to your list of words to describe later: /missing" in last_text(status)
+    assert await missing_words(sessionmaker) == [("xyz", 1)]
+
+
+async def test_repeated_lookups_are_counted_once_per_word(sessionmaker, context):
+    await send_word(context, "xyz")
+    await send_word(context, "XYZ")
+
+    assert await missing_words(sessionmaker) == [("XYZ", 2)]
+
+
+async def test_found_word_leaves_the_missing_list(sessionmaker, context):
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        await MissingWordRepository(session).record(user.id, "el", "έγραψα")
+
+    await send_word(context, "εγραψα")  # found now; same word without the accent
+
+    assert await missing_words(sessionmaker) == []
+
+
+async def test_agent_mode_does_not_save_missing_words(sessionmaker):
+    context = make_context(agent=True)
+
+    status, _ = await send_word(context, "xyz")
+
+    assert "Saved to your list" not in last_text(status)
+    assert await missing_words(sessionmaker) == []

@@ -26,6 +26,7 @@ from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import InvalidEdit, InvalidInput
 from language_learning_bot.models.user import User
+from language_learning_bot.repositories.missing_words import MissingWordRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.generator import CardGenerationError, CardGenerator
@@ -226,18 +227,28 @@ async def _generate_preview(
 
     await status.chat.send_action(ChatAction.TYPING)
 
+    generator = _generator(context)
     try:
-        candidates = await _generator(context).generate(text, language, native, previous=previous, feedback=feedback)
+        candidates = await generator.generate(text, language, native, previous=previous, feedback=feedback)
     except InvalidInput as error:
         reply = f"🤔 {escape(error.message)}"
         if error.suggestions:
             reply += "\n\nDid you mean: " + ", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions) + "?"
+        if not generator.can_describe_unknown_words:
+            async with SessionLocal() as session:
+                await MissingWordRepository(session).record(user.id, language.code, text)
+            reply += "\n\n📝 Saved to your list of words to describe later: /missing"
         await status.edit_text(reply, parse_mode=ParseMode.HTML)
         return
     except CardGenerationError:
         logger.exception("Card generation failed for %r", text)
         await status.edit_text("⚠️ Couldn't build a card right now. Please try again in a moment.")
         return
+
+    if not generator.can_describe_unknown_words:
+        # Found now (e.g. the dictionary was rebuilt): no longer missing
+        async with SessionLocal() as session:
+            await MissingWordRepository(session).resolve(user.id, language.code, text)
 
     draft_id = draft_id or uuid.uuid4().hex[:8]
     draft = Draft(text=text, candidates=candidates)

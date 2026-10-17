@@ -1,7 +1,7 @@
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import add_word, reminders, review, start, stats, words
+from language_learning_bot.bot.handlers import add_word, missing, reminders, review, start, stats, words
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
@@ -17,6 +17,7 @@ async def _on_startup(application: Application) -> None:
         BotCommand("practice", "Quiz yourself in a mode you pick"),
         BotCommand("list", "Browse, search and edit your words"),
         BotCommand("stats", "Your progress"),
+        BotCommand("missing", "Words the dictionary didn't have"),
         BotCommand("reminders", "Daily reminder and time zone"),
         BotCommand("settings", "Change languages"),
     ])
@@ -45,6 +46,7 @@ def build_application() -> Application:
     application.add_handlers(stats.handlers)
     application.add_handlers(words.handlers)
     application.add_handlers(reminders.handlers)
+    application.add_handlers(missing.handlers)
     # Text routing, most specific first: a typed time zone, a saved-word edit, a quiz answer;
     # anything else falls through to the add-word flow
     application.add_handlers(reminders.text_handlers, group=reminders.TEXT_HANDLER_GROUP)

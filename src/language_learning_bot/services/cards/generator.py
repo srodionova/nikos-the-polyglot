@@ -24,6 +24,9 @@ class CardGenerator(Protocol):
     supports_feedback: bool
     # Whether 🔄 Regenerate can produce a different card for the same input
     supports_regenerate: bool
+    # False: "not found" only means this source lacks the word, so it's worth
+    # remembering (/missing) to describe later with a source that can
+    can_describe_unknown_words: bool
 
     async def generate(
         self,
@@ -44,6 +47,7 @@ class CardGenerator(Protocol):
 class AgentSdkCardGenerator:
     supports_feedback = True
     supports_regenerate = True
+    can_describe_unknown_words = True
 
     def __init__(
         self,

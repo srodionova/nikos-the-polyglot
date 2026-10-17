@@ -14,6 +14,7 @@ DICTIONARY_LANGUAGE = "en"
 class DictionaryCardGenerator:
     supports_feedback = False
     supports_regenerate = False
+    can_describe_unknown_words = False
 
     def __init__(self, dictionaries: dict[str, DictionaryStore]):
         self.dictionaries = dictionaries

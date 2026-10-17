@@ -28,6 +28,7 @@ def _summary(user: User) -> str:
         "/practice — quiz yourself in a mode you pick\n"
         "/list — browse, search and edit your words\n"
         "/stats — your progress\n"
+        "/missing — words the dictionary didn't have\n"
         "/reminders — daily reminder and time zone\n"
         "/settings — change languages"
     )

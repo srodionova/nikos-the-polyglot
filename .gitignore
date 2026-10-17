@@ -13,6 +13,7 @@ wheels/
 .env
 *.db
 *.db.bak
+data/
 
 # OS / IDE
 .DS_Store

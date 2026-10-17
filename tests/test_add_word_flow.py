@@ -1,0 +1,318 @@
+"""Add-word handlers end to end, with a fake card generator and mocked Telegram objects."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from language_learning_bot.bot.handlers import add_word
+from language_learning_bot.bot.keyboards import add_word as kb
+from language_learning_bot.languages.base import InvalidInput
+from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.cards.models import CardData
+
+TELEGRAM_ID = 1001
+
+GRAFO = CardData(
+    lemma="γράφω",
+    part_of_speech=PartOfSpeech.VERB,
+    translation="to write",
+    forms={"present": "γράφω", "aorist": "έγραψα", "future": "θα γράψω"},
+)
+KALA_ADVERB = CardData(lemma="καλά", part_of_speech=PartOfSpeech.ADVERB, translation="well")
+KALOS = CardData(lemma="καλός", part_of_speech=PartOfSpeech.ADJECTIVE, translation="good")
+
+
+class FakeGenerator:
+    """Dictionary-like by default; `agent=True` behaves like the LLM generator."""
+
+    def __init__(self, agent: bool = False):
+        self.supports_feedback = agent
+        self.supports_regenerate = agent
+        self.calls = []
+
+    async def generate(self, text, language, native, previous=None, feedback=None):
+        self.calls.append(dict(text=text, previous=previous, feedback=feedback))
+        if text == "xyz":
+            raise InvalidInput("Not a Greek word", ["ξέρω"])
+        if text == "καλά":
+            return [KALA_ADVERB, KALOS]
+        if feedback:
+            return [previous.model_copy(update={"translation": "to write, to text"})]
+        return [GRAFO]
+
+
+@pytest.fixture
+async def sessionmaker(engine, monkeypatch):
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(add_word, "SessionLocal", maker)
+
+    async with maker() as session:
+        repo = UserRepository(session)
+        user = await repo.create(TELEGRAM_ID, "tester", "Test")
+        await repo.update(user, study_language="el", native_language="en")
+
+    return maker
+
+
+def make_context(agent: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(
+        user_data={},
+        bot_data={add_word.GENERATOR_KEY: FakeGenerator(agent=agent)},
+        bot=AsyncMock(),
+    )
+
+
+@pytest.fixture
+def context():
+    return make_context()
+
+
+def make_message(message_id: int = 500) -> MagicMock:
+    message = MagicMock(message_id=message_id)
+    message.edit_text = AsyncMock()
+    message.reply_text = AsyncMock()
+    message.chat.send_action = AsyncMock()
+    return message
+
+
+def text_update(text: str) -> tuple[MagicMock, MagicMock]:
+    """Update for a user's text message; returns (update, status message the bot replies with)."""
+    status = make_message()
+    update = MagicMock()
+    update.message.text = text
+    update.message.reply_text = AsyncMock(return_value=status)
+    update.effective_user.id = TELEGRAM_ID
+    update.effective_chat.id = TELEGRAM_ID
+    return update, status
+
+
+def callback_update(action: str, draft_id: str, arg: str | None = None) -> tuple[MagicMock, MagicMock]:
+    """Update for a button tap on a preview message; returns (update, that message)."""
+    message = make_message()
+    update = MagicMock()
+    update.callback_query.data = kb.callback(action, draft_id, arg)
+    update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.message = message
+    update.callback_query.answer = AsyncMock()
+    update.callback_query.edit_message_text = message.edit_text
+    update.callback_query.edit_message_reply_markup = AsyncMock()
+    return update, message
+
+
+def last_text(message: MagicMock) -> str:
+    return message.edit_text.await_args.args[0]
+
+
+def button_labels(message: MagicMock) -> list[str]:
+    keyboard = message.edit_text.await_args.kwargs.get("reply_markup")
+    if keyboard is None:
+        return []
+    return [button.text for row in keyboard.inline_keyboard for button in row]
+
+
+async def send_word(context, text: str = "έγραψα") -> tuple[MagicMock, str | None]:
+    update, status = text_update(text)
+    await add_word.on_text(update, context)
+    drafts = context.user_data.get(add_word.DRAFTS_KEY, {})
+    return status, next(reversed(drafts), None)
+
+
+async def tap(context, action: str, draft_id: str, arg: str | None = None) -> MagicMock:
+    update, message = callback_update(action, draft_id, arg)
+    await add_word.on_callback(update, context)
+    return message
+
+
+async def test_preview_then_save(sessionmaker, context):
+    status, draft_id = await send_word(context)
+
+    assert "<b>γράφω</b>" in last_text(status)
+    assert button_labels(status) == ["✅ Save", "✏️ Edit", "🗑 Discard"]
+
+    message = await tap(context, kb.SAVE, draft_id)
+
+    assert "✅ Saved · 1 word in your list" in last_text(message)
+    assert context.user_data[add_word.DRAFTS_KEY] == {}
+
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        word = await WordRepository(session).find(user.id, "el", "γράφω", PartOfSpeech.VERB)
+        assert word.forms["aorist"] == "έγραψα"
+        assert word.native_language == "en"
+        assert len(word.review_cards) == 2
+
+
+async def test_existing_word_is_shown_without_save(sessionmaker, context):
+    _, draft_id = await send_word(context)
+    await tap(context, kb.SAVE, draft_id)
+
+    status, _ = await send_word(context, "γράφω")
+
+    assert "Already in your list" in last_text(status)
+    assert button_labels(status) == []
+
+
+async def test_cycle_meanings_and_save_second(sessionmaker, context):
+    status, draft_id = await send_word(context, "καλά")
+
+    assert "<b>καλά</b>" in last_text(status)
+    assert "🔀 Other meaning (1/2)" in button_labels(status)
+
+    message = await tap(context, kb.NEXT_MEANING, draft_id)
+    assert "<b>καλός</b>" in last_text(message)
+    assert "🔀 Other meaning (2/2)" in button_labels(message)
+
+    message = await tap(context, kb.SAVE, draft_id)
+    assert "✅ Saved" in last_text(message)
+
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        repo = WordRepository(session)
+        assert await repo.find(user.id, "el", "καλός", PartOfSpeech.ADJECTIVE) is not None
+        assert await repo.find(user.id, "el", "καλά", PartOfSpeech.ADVERB) is None
+
+
+async def test_saved_meaning_still_lets_you_see_others(sessionmaker, context):
+    _, draft_id = await send_word(context, "καλά")
+    await tap(context, kb.SAVE, draft_id)  # saves the adverb
+
+    status, draft_id = await send_word(context, "καλά")
+
+    assert "Already in your list" in last_text(status)
+    assert button_labels(status) == ["🔀 Other meaning (1/2)"]
+
+    message = await tap(context, kb.NEXT_MEANING, draft_id)
+    assert "Already in your list" not in last_text(message)
+    assert "✅ Save" in button_labels(message)
+
+
+async def edit_field(context, draft_id: str, field: str, value: str) -> MagicMock:
+    """Open the edit menu, pick `field`, send `value`; returns the updated preview message."""
+    await tap(context, kb.EDIT, draft_id)
+    await tap(context, kb.EDIT_FIELD, draft_id, field)
+    status, _ = await send_word(context, value)
+    return status
+
+
+async def test_edit_menu_lists_verb_fields(sessionmaker, context):
+    _, draft_id = await send_word(context)
+
+    menu = await tap(context, kb.EDIT, draft_id)
+
+    assert "What do you want to edit?" in last_text(menu)
+    assert button_labels(menu) == ["Translation", "Present", "Past", "Future", "↩️ Back to card"]
+
+
+async def test_edit_menu_for_non_verb_has_translation_only(sessionmaker, context):
+    _, draft_id = await send_word(context, "καλά")
+
+    menu = await tap(context, kb.EDIT, draft_id)
+
+    assert button_labels(menu) == ["Translation", "↩️ Back to card"]
+
+
+async def test_edit_translation(sessionmaker, context):
+    _, draft_id = await send_word(context)
+
+    status = await edit_field(context, draft_id, "translation", "to write, to compose")
+
+    assert "to write, to compose" in last_text(status)
+    assert len(context.bot_data[add_word.GENERATOR_KEY].calls) == 1  # no regeneration
+    context.bot.edit_message_reply_markup.assert_awaited()  # old prompt's button removed
+
+    message = await tap(context, kb.SAVE, draft_id)
+    assert "to write, to compose" in last_text(message)
+
+
+async def test_edit_past_and_present_then_save(sessionmaker, context):
+    _, draft_id = await send_word(context)
+
+    await edit_field(context, draft_id, "aorist", "έγραφα")
+    status = await edit_field(context, draft_id, "present", "γράφω!")
+
+    assert "past: έγραφα" in last_text(status)
+    assert "<b>γράφω!</b>" in last_text(status)
+
+    await tap(context, kb.SAVE, draft_id)
+
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        word = await WordRepository(session).find(user.id, "el", "γράφω!", PartOfSpeech.VERB)
+        assert word.forms["aorist"] == "έγραφα"
+        assert word.forms["present"] == "γράφω!"
+
+
+async def test_edit_future_adds_tha_and_dash_removes(sessionmaker, context):
+    _, draft_id = await send_word(context)
+
+    status = await edit_field(context, draft_id, "future", "γράψω")
+    assert "future: θα γράψω" in last_text(status)
+
+    status = await edit_field(context, draft_id, "future", "-")
+    assert "future:" not in last_text(status)
+
+
+async def test_invalid_edit_keeps_waiting_for_same_field(sessionmaker, context):
+    _, draft_id = await send_word(context)
+
+    await tap(context, kb.EDIT, draft_id)
+    prompt = await tap(context, kb.EDIT_FIELD, draft_id, "present")
+    assert "Now: <code>γράφω</code>" in last_text(prompt)
+
+    update, _ = text_update("-")
+    await add_word.on_text(update, context)
+
+    assert "can't be removed" in update.message.reply_text.await_args.args[0]
+    assert context.user_data[add_word.EDITING_KEY][2] == "present"
+
+    status, _ = await send_word(context, "γράφω")
+    assert "<b>γράφω</b>" in last_text(status)
+
+
+async def test_agent_edit_regenerates_with_feedback(sessionmaker):
+    context = make_context(agent=True)
+    status, draft_id = await send_word(context)
+    assert "🔄 Regenerate" in button_labels(status)
+
+    menu = await tap(context, kb.EDIT, draft_id)
+    assert "💬 Ask Claude to change…" in button_labels(menu)
+
+    prompt = await tap(context, kb.EDIT_FEEDBACK, draft_id)
+    assert "What should I change?" in last_text(prompt)
+
+    status, _ = await send_word(context, "add 'to text'")
+
+    call = context.bot_data[add_word.GENERATOR_KEY].calls[-1]
+    assert call["text"] == "έγραψα"          # original input, not the feedback
+    assert call["feedback"] == "add 'to text'"
+    assert call["previous"] == GRAFO
+    assert "to write, to text" in last_text(status)
+    assert add_word.EDITING_KEY not in context.user_data
+
+
+async def test_invalid_input_shows_suggestions(sessionmaker, context):
+    status, draft_id = await send_word(context, "xyz")
+
+    assert "Not a Greek word" in last_text(status)
+    assert "<b>ξέρω</b>" in last_text(status)
+    assert draft_id is None
+
+
+async def test_expired_preview(sessionmaker, context):
+    update, message = callback_update(kb.SAVE, "deadbeef")
+    await add_word.on_callback(update, context)
+
+    message.reply_text.assert_awaited_with("This preview has expired. Send the word again.")
+
+
+async def test_not_onboarded_user_is_sent_to_start(engine, monkeypatch, context):
+    monkeypatch.setattr(add_word, "SessionLocal", async_sessionmaker(engine))
+    update, _ = text_update("γράφω")
+
+    await add_word.on_text(update, context)
+
+    update.message.reply_text.assert_awaited_with("Let's set up your languages first: /start")

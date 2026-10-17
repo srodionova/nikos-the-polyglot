@@ -1,19 +1,20 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
+from language_learning_bot.languages.base import LanguageProfile, NativeLanguage
 
 STUDY_PREFIX = "study:"
 NATIVE_PREFIX = "native:"
 
 
 def _language_keyboard(
-    languages: dict[str, str],
+    languages: dict[str, LanguageProfile | NativeLanguage],
     prefix: str,
 ) -> InlineKeyboardMarkup:
 
     buttons = [
-        InlineKeyboardButton(label, callback_data=f"{prefix}{code}")
-        for code, label in languages.items()
+        InlineKeyboardButton(language.label, callback_data=f"{prefix}{code}")
+        for code, language in languages.items()
     ]
 
     # Two buttons per row

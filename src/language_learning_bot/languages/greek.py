@@ -1,0 +1,250 @@
+from functools import partial
+from html import escape as html_escape
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from language_learning_bot.languages import greek_wiktionary
+from language_learning_bot.languages.base import (
+    TRANSLATION,
+    EditableField,
+    InvalidEdit,
+    InvalidInput,
+    LanguageProfile,
+    NativeLanguage,
+)
+from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.services.cards.models import CardData, Example
+
+# Quotes don't need escaping in Telegram HTML text, and escaping them looks noisy
+escape = partial(html_escape, quote=False)
+
+
+class VerbForms(BaseModel):
+    present: str = Field(description="1st person singular present, the dictionary form, e.g. γράφω")
+    aorist: str = Field(description="1st person singular simple past (aorist), e.g. έγραψα")
+    future: str = Field(description="1st person singular simple future with θα, e.g. θα γράψω")
+
+
+class NounForms(BaseModel):
+    gender: Literal["masculine", "feminine", "neuter"]
+    nominative_singular: str = Field(description="With definite article, e.g. ο δρόμος")
+    genitive_singular: str | None = Field(description="With definite article, e.g. του δρόμου; null if not used")
+    nominative_plural: str | None = Field(description="With definite article, e.g. οι δρόμοι; null if no plural")
+
+
+class GenderForms(BaseModel):
+    nom_sg: str
+    acc_sg: str
+    nom_pl: str
+    acc_pl: str
+
+
+class AdjectiveForms(BaseModel):
+    masculine: GenderForms
+    feminine: GenderForms
+    neuter: GenderForms
+
+
+class GreekCardResponse(BaseModel):
+    is_valid: bool = Field(description="False if the input is not a real Greek word/phrase and has no clear Greek equivalent")
+    error: str | None = Field(description="If invalid: short explanation for the learner, in their language")
+    suggestions: list[str] = Field(description="If invalid: likely intended Greek words (e.g. typo fixes); otherwise empty")
+    input_analysis: str | None = Field(
+        description="If the input was not the dictionary form, or not Greek: what it was, in the learner's language, "
+                    "e.g. 'έγραψα — aorist, 1st person singular of γράφω'. Otherwise null"
+    )
+    lemma: str = Field(description="Dictionary form without article, e.g. γράφω, δρόμος, καλός")
+    part_of_speech: Literal["noun", "verb", "adjective", "adverb", "other"]
+    translation: str = Field(description="Concise translation in the learner's language, up to 3 meanings separated by commas")
+    verb_forms: VerbForms | None = Field(description="Only for verbs, otherwise null")
+    noun_forms: NounForms | None = Field(description="Only for nouns, otherwise null")
+    adjective_forms: AdjectiveForms | None = Field(description="Only for adjectives, otherwise null")
+    examples: list[Example] = Field(description="2 short, natural example sentences (A2–B1 level) using the word")
+    notes: str | None = Field(
+        description="Optional usage note in the learner's language, one short sentence: the most useful fact about "
+                    "irregularity, register or a common collocation. Null if nothing important"
+    )
+
+
+_GENDER_ABBR = {"masculine": "m.", "feminine": "f.", "neuter": "n."}
+
+# Keys match the verb forms stored on cards (see VerbForms)
+_VERB_FIELDS = [
+    EditableField("present", "Present"),
+    EditableField("aorist", "Past"),
+    EditableField("future", "Future"),
+]
+_CLEAR_VALUES = {"-", "—", "–"}
+
+
+class Greek(LanguageProfile):
+    code = "el"
+    name = "Greek"
+    flag = "🇬🇷"
+    kaikki_url = "https://kaikki.org/dictionary/Greek/kaikki.org-dictionary-Greek.jsonl.gz"
+
+    def card_from_wiktionary(self, entry: dict) -> CardData | None:
+        if greek_wiktionary.is_form_entry(entry):
+            return None
+        return greek_wiktionary.card_from_entry(entry)
+
+    def editable_fields(self, card: CardData) -> list[EditableField]:
+        if card.part_of_speech is PartOfSpeech.VERB:
+            return [TRANSLATION, *_VERB_FIELDS]
+        return [TRANSLATION]
+
+    def apply_edit(self, card: CardData, key: str, value: str) -> CardData:
+        if key not in {field.key for field in _VERB_FIELDS}:
+            return super().apply_edit(card, key, value)
+
+        forms = dict(card.forms)
+
+        if value in _CLEAR_VALUES:
+            if key == "present":
+                raise InvalidEdit("The present is the dictionary form, so it can't be removed.")
+            forms.pop(key, None)
+            return card.model_copy(update={"forms": forms})
+
+        if key == "future" and not value.startswith("θα "):
+            value = f"θα {value}"
+
+        forms[key] = value
+        update = {"forms": forms}
+        if key == "present":
+            # The present is the verb's dictionary form: keep the lemma in sync for duplicate checks
+            update["lemma"] = value
+        return card.model_copy(update=update)
+
+    @property
+    def response_model(self) -> type[BaseModel]:
+        return GreekCardResponse
+
+    def system_prompt(self, native: NativeLanguage) -> str:
+        return f"""\
+You create vocabulary flashcards for a learner of Modern Greek whose language is {native.name}.
+The learner sends one Greek word or short phrase, in any inflected form. Build a card for its dictionary form.
+
+Dictionary forms (Modern Greek has no infinitive):
+- verbs: 1st person singular present (γράφω; deponent verbs like έρχομαι keep the -μαι form)
+- nouns: nominative singular
+- adjectives: masculine nominative singular
+
+Write all Greek in standard monotonic orthography with correct accents, even if the learner omitted them.
+The learner relies on these forms to memorize grammar, so they must be correct; for irregular words use the real
+irregular forms (e.g. λέω — είπα — θα πω).
+
+Write translation, error, input_analysis, notes and example translations in {native.name}.
+Translate verbs as infinitives in {native.name} (e.g. "to write" in English).
+
+If the input is a {native.name} word rather than Greek, make the card for its most common Greek equivalent and
+mention that in input_analysis. If the input is misspelled Greek, make the card for the obvious intended word and
+mention the correction in input_analysis. Only set is_valid to false when there is no reasonable interpretation.
+
+Fill only the forms object matching the part of speech; leave the others null. In examples, word_form must be the
+exact text of the word as it appears in the sentence.
+"""
+
+    def to_card(self, response: GreekCardResponse) -> CardData:
+        if not response.is_valid:
+            raise InvalidInput(
+                response.error or "This doesn't look like a Greek word.",
+                response.suggestions,
+            )
+
+        part_of_speech = PartOfSpeech(response.part_of_speech)
+
+        forms_by_pos = {
+            PartOfSpeech.VERB: response.verb_forms,
+            PartOfSpeech.NOUN: response.noun_forms,
+            PartOfSpeech.ADJECTIVE: response.adjective_forms,
+        }
+        forms = forms_by_pos.get(part_of_speech)
+
+        notes = "\n".join(note for note in (response.input_analysis, response.notes) if note)
+
+        return CardData(
+            lemma=response.lemma,
+            part_of_speech=part_of_speech,
+            translation=response.translation,
+            forms=forms.model_dump() if forms else {},
+            examples=response.examples,
+            notes=notes or None,
+        )
+
+    def render(self, card: CardData) -> str:
+        forms = card.forms
+        headword = card.lemma
+        pos_label = card.part_of_speech.value
+
+        if card.part_of_speech is PartOfSpeech.NOUN:
+            headword = forms.get("nominative_singular", headword)
+            if forms.get("gender"):
+                pos_label = f"noun, {_GENDER_ABBR[forms['gender']]}"
+
+        lines = [
+            f"<b>{escape(headword)}</b> · <i>{pos_label}</i>",
+            escape(card.translation),
+        ]
+
+        form_lines = self._render_forms(card)
+        if form_lines:
+            lines += ["", *form_lines]
+
+        if card.examples:
+            lines.append("")
+            for example in card.examples:
+                lines.append(f"📝 <i>{_highlight(example.text, example.word_form)}</i>")
+                lines.append(f"     {escape(example.translation)}")
+
+        if card.notes:
+            lines += ["", f"💡 {escape(card.notes)}"]
+
+        return "\n".join(lines)
+
+    @staticmethod
+    def _render_forms(card: CardData) -> list[str]:
+        forms = card.forms
+        if not forms:
+            return []
+
+        match card.part_of_speech:
+            case PartOfSpeech.VERB:
+                labels = {"present": "present", "aorist": "past", "future": "future"}
+                return [
+                    f"{label}: {escape(forms[key])}"
+                    for key, label in labels.items()
+                    if forms.get(key)
+                ]
+
+            case PartOfSpeech.NOUN:
+                lines = []
+                if forms.get("genitive_singular"):
+                    lines.append(f"genitive: {escape(forms['genitive_singular'])}")
+                if forms.get("nominative_plural"):
+                    lines.append(f"plural: {escape(forms['nominative_plural'])}")
+                return lines
+
+            case PartOfSpeech.ADJECTIVE:
+                lines = ["<i>nom / acc — singular · plural</i>"]
+                for gender, abbr in _GENDER_ABBR.items():
+                    f = forms.get(gender)
+                    if not f:
+                        continue
+                    lines.append(
+                        f"<b>{abbr}</b> {escape(f['nom_sg'])} / {escape(f['acc_sg'])}"
+                        f" · {escape(f['nom_pl'])} / {escape(f['acc_pl'])}"
+                    )
+                return lines
+
+        return []
+
+
+def _highlight(text: str, word_form: str) -> str:
+    """Escape `text` and bold the first occurrence of `word_form`."""
+    start = text.find(word_form) if word_form else -1
+    if start == -1:
+        return escape(text)
+
+    end = start + len(word_form)
+    return f"{escape(text[:start])}<b>{escape(word_form)}</b>{escape(text[end:])}"

@@ -12,6 +12,7 @@ dependencies = [
     "alembic>=1.20.0",
     "claude-agent-sdk>=0.2.168",
     "fsrs>=6.3.2",
+    "pydantic>=2.14.1",
     "python-dotenv>=1.2.3",
     "python-telegram-bot>=22.8",
     "sqlalchemy[asyncio]>=2.0.54",
@@ -19,6 +20,7 @@ dependencies = [
 
 [project.scripts]
 language-learning-bot = "language_learning_bot:main"
+import-dictionary = "language_learning_bot.services.dictionary.importer:main"
 
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13.0"]

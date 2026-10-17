@@ -10,5 +10,14 @@ class Settings:
     bot_token: str = os.getenv("BOT_TOKEN", "")
     database_url: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///bot.db")
 
+    # Where cards come from: "dictionary" (offline Wiktionary data) or "agent" (Claude Agent SDK)
+    card_source: str = os.getenv("CARD_SOURCE", "dictionary")
+    dictionary_dir: str = os.getenv("DICTIONARY_DIR", "data")
+
+    # Card generation with the Claude Agent SDK (CARD_SOURCE=agent)
+    card_model: str = os.getenv("CARD_MODEL", "claude-opus-5-5")
+    card_effort: str = os.getenv("CARD_EFFORT", "medium")
+    card_timeout_seconds: float = float(os.getenv("CARD_TIMEOUT_SECONDS", "120"))
+
 
 settings = Settings()

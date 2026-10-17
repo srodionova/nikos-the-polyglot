@@ -1,9 +1,14 @@
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import start
+from language_learning_bot.bot.handlers import add_word, start
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
+from language_learning_bot.languages import STUDY_LANGUAGES
+from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
+from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
+from language_learning_bot.services.dictionary.importer import dictionary_path
+from language_learning_bot.services.dictionary.store import DictionaryStore
 
 
 async def _on_startup(application: Application) -> None:
@@ -28,6 +33,30 @@ def build_application() -> Application:
         .build()
     )
 
+    application.bot_data[add_word.GENERATOR_KEY] = _card_generator()
+
     application.add_handlers(start.handlers)
+    # Last: catches any text message that isn't a command
+    application.add_handlers(add_word.handlers)
 
     return application
+
+
+def _card_generator() -> CardGenerator:
+    match settings.card_source:
+        case "agent":
+            return AgentSdkCardGenerator()
+
+        case "dictionary":
+            dictionaries = {}
+            for code in STUDY_LANGUAGES:
+                path = dictionary_path(code)
+                if not path.exists():
+                    raise RuntimeError(
+                        f"Dictionary for '{code}' not found at {path}. Build it with: uv run import-dictionary {code}"
+                    )
+                dictionaries[code] = DictionaryStore(path)
+            return DictionaryCardGenerator(dictionaries)
+
+        case other:
+            raise RuntimeError(f"Unknown CARD_SOURCE={other!r}; use 'dictionary' or 'agent'")

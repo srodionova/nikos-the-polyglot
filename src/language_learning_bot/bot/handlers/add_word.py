@@ -1,0 +1,364 @@
+"""Add-word flow: text message -> card preview -> Save / Other meaning / Edit / Discard.
+
+Edit opens a menu of the card's editable fields (translation, verb forms); the user picks
+one and sends the new value. With the agent generator, the menu also offers a free-text
+change request that regenerates the card.
+"""
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from html import escape
+
+from sqlalchemy.exc import IntegrityError
+from telegram import Message, Update
+from telegram.constants import ChatAction, ParseMode
+from telegram.error import TelegramError
+from telegram.ext import (
+    CallbackQueryHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from language_learning_bot.bot.keyboards import add_word as kb
+from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
+from language_learning_bot.languages.base import InvalidEdit, InvalidInput
+from language_learning_bot.models.user import User
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.cards.generator import CardGenerationError, CardGenerator
+from language_learning_bot.services.cards.models import CardData
+
+logger = logging.getLogger(__name__)
+
+GENERATOR_KEY = "card_generator"  # in application.bot_data
+DRAFTS_KEY = "drafts"             # in user_data: {draft_id: Draft}
+# in user_data: (draft_id, prompt message_id, field key or None for a free-text change request)
+EDITING_KEY = "editing_draft"
+
+MAX_INPUT_LENGTH = 60
+MAX_DRAFTS = 20
+
+
+@dataclass
+class Draft:
+    """Unsaved candidate cards for one input. Lives in memory only; lost on bot restart."""
+
+    text: str
+    candidates: list[CardData]
+    position: int = 0
+    # Positions already in the user's list: they can be viewed but not saved again
+    saved: set[int] = field(default_factory=set)
+
+    @property
+    def card(self) -> CardData:
+        return self.candidates[self.position]
+
+    @card.setter
+    def card(self, card: CardData) -> None:
+        self.candidates[self.position] = card
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    text = update.message.text.strip()
+
+    async with SessionLocal() as session:
+        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+
+    if user is None or not user.is_onboarded:
+        await update.message.reply_text("Let's set up your languages first: /start")
+        return
+
+    editing = context.user_data.pop(EDITING_KEY, None)
+    if editing is not None:
+        await _apply_edit(update, context, user, editing, text)
+        return
+
+    if len(text) > MAX_INPUT_LENGTH:
+        await update.message.reply_text("Send me one word or a short phrase.")
+        return
+
+    status = await update.message.reply_text(f"🔎 Looking up «{text}»…")
+    await _generate_preview(status, context, user, text)
+
+
+async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+
+    action, draft_id, arg = kb.parse_callback(query.data)
+    draft: Draft | None = _drafts(context).get(draft_id)
+
+    if draft is None:
+        await query.edit_message_reply_markup(reply_markup=None)
+        await query.message.reply_text("This preview has expired. Send the word again.")
+        return
+
+    async with SessionLocal() as session:
+        user = await UserRepository(session).get_by_telegram_id(query.from_user.id)
+
+    language = STUDY_LANGUAGES[user.study_language]
+
+    match action:
+        case kb.SAVE:
+            await _save(query.message, context, user, draft_id, draft)
+
+        case kb.NEXT_MEANING:
+            draft.position = (draft.position + 1) % len(draft.candidates)
+            await _show_preview(query.message, context, user, draft_id, draft)
+
+        case kb.REGENERATE:
+            await query.edit_message_text(f"🔄 Regenerating «{escape(draft.text)}»…", parse_mode=ParseMode.HTML)
+            await _generate_preview(query.message, context, user, draft.text, draft_id=draft_id)
+
+        case kb.EDIT:
+            context.user_data.pop(EDITING_KEY, None)
+            await query.edit_message_text(
+                language.render(draft.card) + "\n\n✏️ <b>What do you want to edit?</b>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb.edit_menu_keyboard(
+                    draft_id,
+                    language.editable_fields(draft.card),
+                    can_describe_change=_generator(context).supports_feedback,
+                ),
+            )
+
+        case kb.EDIT_FIELD:
+            field = next((f for f in language.editable_fields(draft.card) if f.key == arg), None)
+            if field is None:
+                return
+            context.user_data[EDITING_KEY] = (draft_id, query.message.message_id, field.key)
+
+            prompt = f"✏️ Send the new <b>{field.label.lower()}</b>."
+            current = language.field_value(draft.card, field.key)
+            if current:
+                prompt += f"\nNow: <code>{escape(current)}</code>"
+            if field.key != "translation":
+                prompt += "\nSend <code>-</code> to remove it."
+
+            await query.edit_message_text(
+                language.render(draft.card) + "\n\n" + prompt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb.cancel_edit_keyboard(draft_id),
+            )
+
+        case kb.EDIT_FEEDBACK:
+            context.user_data[EDITING_KEY] = (draft_id, query.message.message_id, None)
+            await query.edit_message_text(
+                language.render(draft.card)
+                + "\n\n💬 <b>What should I change?</b>\n"
+                "Write it in your own words, e.g. <i>add the meaning “to text”</i> or <i>simpler examples</i>.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb.cancel_edit_keyboard(draft_id),
+            )
+
+        case kb.CANCEL_EDIT:
+            context.user_data.pop(EDITING_KEY, None)
+            await _show_preview(query.message, context, user, draft_id, draft)
+
+        case kb.DISCARD:
+            _drafts(context).pop(draft_id, None)
+            await query.edit_message_text(
+                language.render(draft.card) + "\n\n<i>🗑 Discarded</i>",
+                parse_mode=ParseMode.HTML,
+            )
+
+
+async def _apply_edit(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    editing: tuple[str, int, str | None],
+    text: str,
+) -> None:
+    """Handle the message sent after picking a field (or "Ask Claude to change…")."""
+
+    draft_id, prompt_message_id, field_key = editing
+    message = update.message
+
+    draft: Draft | None = _drafts(context).get(draft_id)
+    if draft is None:
+        await message.reply_text("This preview has expired. Send the word again.")
+        return
+
+    if field_key is not None:
+        language = STUDY_LANGUAGES[user.study_language]
+        try:
+            edited = language.apply_edit(draft.card, field_key, text)
+        except InvalidEdit as error:
+            # Keep waiting for a valid value for the same field
+            context.user_data[EDITING_KEY] = editing
+            await message.reply_text(f"⚠️ {error} Try again, or tap ↩️ Back to card.")
+            return
+
+        # The lemma may have changed (edited present), so check for duplicates again
+        draft.card = edited
+        draft.saved.discard(draft.position)
+
+    # The edit prompt no longer needs its button; the updated card comes as a new message
+    await _remove_keyboard(context, update.effective_chat.id, prompt_message_id)
+    status = await message.reply_text("✏️ Updating the card…")
+
+    if field_key is not None:
+        await _show_preview(status, context, user, draft_id, draft)
+    else:
+        await _generate_preview(
+            status, context, user, draft.text,
+            draft_id=draft_id, previous=draft.card, feedback=text,
+        )
+
+
+async def _generate_preview(
+    status: Message,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    text: str,
+    draft_id: str | None = None,
+    previous: CardData | None = None,
+    feedback: str | None = None,
+) -> None:
+    """Find or generate cards for `text` and replace `status` with a preview (or an error)."""
+
+    language = STUDY_LANGUAGES[user.study_language]
+    native = NATIVE_LANGUAGES[user.native_language]
+
+    await status.chat.send_action(ChatAction.TYPING)
+
+    try:
+        candidates = await _generator(context).generate(text, language, native, previous=previous, feedback=feedback)
+    except InvalidInput as error:
+        reply = f"🤔 {escape(error.message)}"
+        if error.suggestions:
+            reply += "\n\nDid you mean: " + ", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions) + "?"
+        await status.edit_text(reply, parse_mode=ParseMode.HTML)
+        return
+    except CardGenerationError:
+        logger.exception("Card generation failed for %r", text)
+        await status.edit_text("⚠️ Couldn't build a card right now. Please try again in a moment.")
+        return
+
+    draft_id = draft_id or uuid.uuid4().hex[:8]
+    draft = Draft(text=text, candidates=candidates)
+    _store_draft(context, draft_id, draft)
+
+    await _show_preview(status, context, user, draft_id, draft)
+
+
+async def _show_preview(
+    message: Message,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    draft_id: str,
+    draft: Draft,
+) -> None:
+
+    language = STUDY_LANGUAGES[user.study_language]
+    card = draft.card
+
+    if draft.position not in draft.saved:
+        async with SessionLocal() as session:
+            existing = await WordRepository(session).find(
+                user.id, language.code, card.lemma, card.part_of_speech,
+            )
+        if existing is not None:
+            draft.saved.add(draft.position)
+            # Show what's actually saved, which may differ from the fresh lookup
+            draft.card = CardData.from_word(existing)
+            card = draft.card
+
+    already_saved = draft.position in draft.saved
+    html = language.render(card)
+    if already_saved:
+        html = "📚 <b>Already in your list</b>\n\n" + html
+
+    keyboard = kb.preview_keyboard(
+        draft_id,
+        position=draft.position,
+        total=len(draft.candidates),
+        can_save=not already_saved,
+        can_regenerate=_generator(context).supports_regenerate,
+    )
+    if keyboard is None:
+        # Nothing left to do with this draft
+        _drafts(context).pop(draft_id, None)
+
+    await message.edit_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+async def _save(
+    message: Message,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    draft_id: str,
+    draft: Draft,
+) -> None:
+
+    language = STUDY_LANGUAGES[user.study_language]
+    card = draft.card
+
+    async with SessionLocal() as session:
+        repo = WordRepository(session)
+        try:
+            await repo.create(
+                user_id=user.id,
+                language=language.code,
+                native_language=user.native_language,
+                lemma=card.lemma,
+                part_of_speech=card.part_of_speech,
+                translation=card.translation,
+                forms=card.forms,
+                examples=[example.model_dump() for example in card.examples],
+                notes=card.notes,
+            )
+        except IntegrityError:
+            # Saved in the meantime, e.g. from another preview of the same word
+            await session.rollback()
+            status = "📚 Already in your list"
+        else:
+            total = await repo.count(user.id, language.code)
+            status = f"✅ Saved · {total} {'word' if total == 1 else 'words'} in your list"
+
+    _drafts(context).pop(draft_id, None)
+    editing = context.user_data.get(EDITING_KEY)
+    if editing is not None and editing[0] == draft_id:
+        context.user_data.pop(EDITING_KEY)
+
+    await message.edit_text(
+        language.render(card) + f"\n\n<i>{status}</i>",
+        parse_mode=ParseMode.HTML,
+    )
+
+
+async def _remove_keyboard(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int) -> None:
+    try:
+        await context.bot.edit_message_reply_markup(chat_id, message_id, reply_markup=None)
+    except TelegramError:
+        # Message deleted or already without keyboard: nothing to clean up
+        pass
+
+
+def _generator(context: ContextTypes.DEFAULT_TYPE) -> CardGenerator:
+    return context.bot_data[GENERATOR_KEY]
+
+
+def _drafts(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Draft]:
+    return context.user_data.setdefault(DRAFTS_KEY, {})
+
+
+def _store_draft(context: ContextTypes.DEFAULT_TYPE, draft_id: str, draft: Draft) -> None:
+    drafts = _drafts(context)
+    drafts.pop(draft_id, None)
+    drafts[draft_id] = draft
+
+    # Forget the oldest previews so memory doesn't grow forever
+    while len(drafts) > MAX_DRAFTS:
+        drafts.pop(next(iter(drafts)))
+
+
+# block=False: agent generation takes seconds and must not stall other users' updates
+handlers = [
+    MessageHandler(filters.TEXT & ~filters.COMMAND, on_text, block=False),
+    CallbackQueryHandler(on_callback, pattern=f"^{kb.ADD_PREFIX}", block=False),
+]

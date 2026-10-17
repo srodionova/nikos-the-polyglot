@@ -21,9 +21,9 @@ from language_learning_bot.repositories.users import UserRepository
 
 def _summary(user: User) -> str:
     return (
-        f"You're learning {STUDY_LANGUAGES[user.study_language]}, "
-        f"translations in {NATIVE_LANGUAGES[user.native_language]}.\n\n"
-        "Adding words and /review are coming next.\n"
+        f"You're learning {STUDY_LANGUAGES[user.study_language].label}, "
+        f"translations in {NATIVE_LANGUAGES[user.native_language].label}.\n\n"
+        "Send me a word in any form to add it.\n"
         "/settings — change languages"
     )
 
@@ -73,7 +73,7 @@ async def choose_study_language(update: Update, context: ContextTypes.DEFAULT_TY
         await repo.update(user, study_language=code)
 
     await query.edit_message_text(
-        f"Learning: {STUDY_LANGUAGES[code]}\n\nWhich language should translations be in?",
+        f"Learning: {STUDY_LANGUAGES[code].label}\n\nWhich language should translations be in?",
         reply_markup=native_language_keyboard(),
     )
 

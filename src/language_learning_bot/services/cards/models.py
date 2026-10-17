@@ -1,0 +1,27 @@
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from language_learning_bot.models.word import PartOfSpeech, Word
+
+
+class Example(BaseModel):
+    text: str
+    translation: str
+    # The word exactly as it appears in `text`; used later for fill-the-gap quizzes
+    word_form: str
+
+
+class CardData(BaseModel):
+    """Language-independent card content: what gets previewed, saved and reviewed."""
+
+    lemma: str
+    part_of_speech: PartOfSpeech
+    translation: str
+    forms: dict[str, Any] = Field(default_factory=dict)
+    examples: list[Example] = Field(default_factory=list)
+    notes: str | None = None
+
+    @classmethod
+    def from_word(cls, word: Word) -> "CardData":
+        return cls.model_validate(word, from_attributes=True)

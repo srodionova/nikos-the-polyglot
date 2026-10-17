@@ -39,12 +39,14 @@ class FakeGenerator:
 
     async def generate(self, text, language, native, previous=None, feedback=None):
         self.calls.append(dict(text=text, previous=previous, feedback=feedback))
-        if text.lower() == "xyz":
+        if text.lower() in ("xyz", "κουκουλοφόρος"):
             raise InvalidInput("Not a Greek word", ["ξέρω"])
         if text == "καλά":
             return Lookup([KALA_ADVERB, KALOS])
         if text == "γραφο":
-            return Lookup([GRAFO], notice="🔤 «γραφο» isn't in the dictionary, so here's the closest match.")
+            return Lookup(
+                [GRAFO], notice="🔤 «γραφο» isn't in the dictionary, so here's the closest match.", closest_match=True,
+            )
         if feedback:
             return Lookup([previous.model_copy(update={"translation": "to write, to text"})])
         return Lookup([GRAFO])
@@ -63,10 +65,33 @@ async def sessionmaker(engine, monkeypatch):
     return maker
 
 
-def make_context(agent: bool = False) -> SimpleNamespace:
+KOUKOULOFOROS = CardData(lemma="κουκουλοφόρος", part_of_speech=PartOfSpeech.NOUN, translation="hooded person")
+
+
+# What the fake agent finds for words the fake dictionary lacks or only guesses
+AGENT_KNOWS = {
+    "κουκουλοφόρος": KOUKOULOFOROS,
+    "γραφο": CardData(lemma="γραφό", part_of_speech=PartOfSpeech.OTHER, translation="(the AI's reading)"),
+}
+
+
+class FakeAgent(FakeGenerator):
+    """Knows the word the dictionary lacks."""
+
+    def __init__(self):
+        super().__init__(agent=True)
+
+    async def generate(self, text, language, native, previous=None, feedback=None):
+        if text in AGENT_KNOWS and not feedback:
+            self.calls.append(dict(text=text, previous=previous, feedback=feedback))
+            return Lookup([AGENT_KNOWS[text]])
+        return await super().generate(text, language, native, previous, feedback)
+
+
+def make_context(agent: bool = False, fallback: FakeGenerator | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         user_data={},
-        bot_data={add_word.GENERATOR_KEY: FakeGenerator(agent=agent)},
+        bot_data={add_word.GENERATOR_KEY: FakeGenerator(agent=agent), add_word.FALLBACK_KEY: fallback},
         bot=AsyncMock(),
     )
 
@@ -378,3 +403,97 @@ async def test_typo_shows_closest_match_with_notice_not_saved(sessionmaker, cont
         user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
         word = await WordRepository(session).find(user.id, "el", "γράφω", PartOfSpeech.VERB)
         assert word.notes is None
+
+
+# --- agent fallback -------------------------------------------------------------------------
+
+async def test_not_found_offers_claude_and_skip(sessionmaker):
+    context = make_context(fallback=FakeAgent())
+
+    status, draft_id = await send_word(context, "κουκουλοφόρος")
+
+    assert "Or ask AI to describe it now?" in last_text(status)
+    assert button_labels(status) == ["🤖 Ask AI", "⏭ Skip"]
+    assert context.bot_data[add_word.FALLBACK_KEY].calls == []  # nothing asked until the user taps
+
+
+async def test_ask_claude_builds_card_and_clears_missing(sessionmaker):
+    agent = FakeAgent()
+    context = make_context(fallback=agent)
+    _, draft_id = await send_word(context, "κουκουλοφόρος")
+    assert await missing_words(sessionmaker) == [("κουκουλοφόρος", 1)]
+
+    message = await tap(context, kb.ASK_AGENT, draft_id)
+
+    assert "<b>κουκουλοφόρος</b>" in last_text(message)
+    assert [call["text"] for call in agent.calls] == ["κουκουλοφόρος"]
+    # Claude's card gets Claude's extras
+    assert "🔄 Regenerate" in button_labels(message)
+    assert await missing_words(sessionmaker) == []
+
+    menu = await tap(context, kb.EDIT, draft_id)
+    assert "💬 Ask Claude to change…" in button_labels(menu)
+
+    await tap(context, kb.SAVE, draft_id)
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        assert await WordRepository(session).find(user.id, "el", "κουκουλοφόρος", PartOfSpeech.NOUN) is not None
+
+
+async def test_skip_keeps_word_in_missing(sessionmaker):
+    agent = FakeAgent()
+    context = make_context(fallback=agent)
+    _, draft_id = await send_word(context, "κουκουλοφόρος")
+
+    message = await tap(context, kb.SKIP_AGENT, draft_id)
+
+    assert "kept in /missing" in last_text(message)
+    assert agent.calls == []
+    assert await missing_words(sessionmaker) == [("κουκουλοφόρος", 1)]
+
+
+async def test_claude_does_not_know_either(sessionmaker):
+    context = make_context(fallback=FakeAgent())
+    _, draft_id = await send_word(context, "xyz")
+
+    message = await tap(context, kb.ASK_AGENT, draft_id)
+
+    assert "Not a Greek word" in last_text(message)
+    assert button_labels(message) == []  # no second offer
+
+
+async def test_no_offer_without_fallback(sessionmaker, context):
+    status, _ = await send_word(context, "κουκουλοφόρος")
+
+    assert "Ask AI" not in last_text(status)
+    assert button_labels(status) == []
+
+
+async def test_closest_match_offers_ask_ai_for_the_typed_word(sessionmaker):
+    agent = FakeAgent()
+    context = make_context(fallback=agent)
+
+    status, draft_id = await send_word(context, "γραφο")
+    assert "closest match" in last_text(status)
+    assert "🤖 Ask AI" in button_labels(status)
+
+    message = await tap(context, kb.ASK_AGENT, draft_id)
+
+    assert [call["text"] for call in agent.calls] == ["γραφο"]  # what was typed, not the guess
+    assert "(the AI's reading)" in last_text(message)
+    assert "closest match" not in last_text(message)
+    assert "🤖 Ask AI" not in button_labels(message)
+
+
+async def test_exact_match_has_no_ask_ai(sessionmaker):
+    context = make_context(fallback=FakeAgent())
+
+    status, _ = await send_word(context, "έγραψα")
+
+    assert "🤖 Ask AI" not in button_labels(status)
+
+
+async def test_closest_match_without_fallback_has_no_ask_ai(sessionmaker, context):
+    status, _ = await send_word(context, "γραφο")
+
+    assert "🤖 Ask AI" not in button_labels(status)

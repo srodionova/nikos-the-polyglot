@@ -13,6 +13,7 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
 
    # Optional (defaults shown)
    CARD_SOURCE=dictionary   # or "agent" to generate cards with Claude
+   AGENT_FALLBACK=true      # dictionary mode: offer Claude for words the dictionary lacks
    DICTIONARY_DIR=data
    NEW_CARDS_PER_DAY=20     # new cards introduced per day (UTC)
    LEARN_AHEAD_MINUTES=20   # show cards in 1-10 min learning steps early
@@ -22,7 +23,7 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
    ```
 
    By default cards come from an offline dictionary built from English Wiktionary
-   (translations are English only). With `CARD_SOURCE=agent` they're generated with the
+   (translations are English only); for words it doesn't have, the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the
    Claude Agent SDK, which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set).
 
 3. Build the offline dictionary (downloads ~25 MB of Wiktionary data from kaikki.org, takes ~10 s):

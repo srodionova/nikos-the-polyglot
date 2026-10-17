@@ -23,6 +23,7 @@ class CardGenerationError(Exception):
 class Lookup:
     cards: list[CardData]       # best match first; several when the input is ambiguous
     notice: str | None = None   # shown above the preview, not saved with the card
+    closest_match: bool = False  # cards are a guess for a typo, not the word as typed
 
 
 class CardGenerator(Protocol):

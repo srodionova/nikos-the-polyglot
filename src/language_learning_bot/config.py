@@ -13,6 +13,8 @@ class Settings:
     # Where cards come from: "dictionary" (offline Wiktionary data) or "agent" (Claude Agent SDK)
     card_source: str = os.getenv("CARD_SOURCE", "dictionary")
     dictionary_dir: str = os.getenv("DICTIONARY_DIR", "data")
+    # With CARD_SOURCE=dictionary: offer to describe words the dictionary lacks with the agent
+    agent_fallback: bool = os.getenv("AGENT_FALLBACK", "true").lower() in ("1", "true", "yes")
 
     # Review: new cards introduced per day (UTC), and how far ahead learning cards
     # (the 1-10 minute steps after "Again") may be shown so a session doesn't stall

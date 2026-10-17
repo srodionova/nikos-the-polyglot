@@ -3,6 +3,9 @@
 Edit opens a menu of the card's editable fields (translation, verb forms); the user picks
 one and sends the new value. With the agent generator, the menu also offers a free-text
 change request that regenerates the card.
+
+When the dictionary has nothing for a word, the user can ask the agent (fallback
+generator) to describe it instead, or skip; the word stays in /missing until described.
 """
 
 import logging
@@ -34,7 +37,8 @@ from language_learning_bot.services.cards.models import CardData
 
 logger = logging.getLogger(__name__)
 
-GENERATOR_KEY = "card_generator"  # in application.bot_data
+GENERATOR_KEY = "card_generator"     # in application.bot_data
+FALLBACK_KEY = "fallback_generator"  # in application.bot_data; None when there's no fallback
 DRAFTS_KEY = "drafts"             # in user_data: {draft_id: Draft}
 # in user_data: (draft_id, prompt message_id, field key or None for a free-text change request)
 EDITING_KEY = "editing_draft"
@@ -54,6 +58,10 @@ class Draft:
     notice: str | None = None
     # Positions already in the user's list: they can be viewed but not saved again
     saved: set[int] = field(default_factory=set)
+    # Which generator made the cards (bot_data key): decides Regenerate / "Ask Claude to change"
+    generator_key: str = GENERATOR_KEY
+    # The cards are only the closest match for a typo: offer to ask the agent about `text`
+    closest_match: bool = False
 
     @property
     def card(self) -> CardData:
@@ -114,7 +122,24 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         case kb.REGENERATE:
             await query.edit_message_text(f"🔄 Regenerating «{escape(draft.text)}»…", parse_mode=ParseMode.HTML)
-            await _generate_preview(query.message, context, user, draft.text, draft_id=draft_id)
+            await _generate_preview(
+                query.message, context, user, draft.text, draft_id=draft_id, generator_key=draft.generator_key,
+            )
+
+        case kb.ASK_AGENT:
+            await query.edit_message_text(
+                f"🤖 Asking AI about «{escape(draft.text)}»… (about 10 seconds)", parse_mode=ParseMode.HTML,
+            )
+            await _generate_preview(
+                query.message, context, user, draft.text, draft_id=draft_id, generator_key=FALLBACK_KEY,
+            )
+
+        case kb.SKIP_AGENT:
+            _drafts(context).pop(draft_id, None)
+            await query.edit_message_text(
+                f"⏭ Skipped «{escape(draft.text)}». It's kept in /missing to describe later.",
+                parse_mode=ParseMode.HTML,
+            )
 
         case kb.EDIT:
             context.user_data.pop(EDITING_KEY, None)
@@ -124,7 +149,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 reply_markup=kb.edit_menu_keyboard(
                     draft_id,
                     language.editable_fields(draft.card),
-                    can_describe_change=_generator(context).supports_feedback,
+                    can_describe_change=_generator(context, draft.generator_key).supports_feedback,
                 ),
             )
 
@@ -209,7 +234,7 @@ async def _apply_edit(
     else:
         await _generate_preview(
             status, context, user, draft.text,
-            draft_id=draft_id, previous=draft.card, feedback=text,
+            draft_id=draft_id, previous=draft.card, feedback=text, generator_key=draft.generator_key,
         )
 
 
@@ -221,6 +246,7 @@ async def _generate_preview(
     draft_id: str | None = None,
     previous: CardData | None = None,
     feedback: str | None = None,
+    generator_key: str = GENERATOR_KEY,
 ) -> None:
     """Find or generate cards for `text` and replace `status` with a preview (or an error)."""
 
@@ -229,31 +255,42 @@ async def _generate_preview(
 
     await status.chat.send_action(ChatAction.TYPING)
 
-    generator = _generator(context)
+    generator = _generator(context, generator_key)
     try:
         lookup = await generator.generate(text, language, native, previous=previous, feedback=feedback)
     except InvalidInput as error:
         reply = f"🤔 {escape(error.message)}"
         if error.suggestions:
             reply += "\n\nDid you mean: " + ", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions) + "?"
+        keyboard = None
         if not generator.can_describe_unknown_words:
             async with SessionLocal() as session:
                 await MissingWordRepository(session).record(user.id, language.code, text)
             reply += "\n\n📝 Saved to your list of words to describe later: /missing"
-        await status.edit_text(reply, parse_mode=ParseMode.HTML)
+
+            if context.bot_data.get(FALLBACK_KEY) is not None:
+                # Offer the fallback; the pending draft remembers the text for the button
+                draft_id = draft_id or uuid.uuid4().hex[:8]
+                _store_draft(context, draft_id, Draft(text=text, candidates=[], generator_key=FALLBACK_KEY))
+                reply += "\nOr ask AI to describe it now?"
+                keyboard = kb.not_found_keyboard(draft_id)
+
+        await status.edit_text(reply, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
     except CardGenerationError:
         logger.exception("Card generation failed for %r", text)
         await status.edit_text("⚠️ Couldn't build a card right now. Please try again in a moment.")
         return
 
-    if not generator.can_describe_unknown_words:
-        # Found now (e.g. the dictionary was rebuilt): no longer missing
-        async with SessionLocal() as session:
-            await MissingWordRepository(session).resolve(user.id, language.code, text)
+    # Described now (dictionary rebuilt, or the agent did it): no longer missing
+    async with SessionLocal() as session:
+        await MissingWordRepository(session).resolve(user.id, language.code, text)
 
     draft_id = draft_id or uuid.uuid4().hex[:8]
-    draft = Draft(text=text, candidates=lookup.cards, notice=lookup.notice)
+    draft = Draft(
+        text=text, candidates=lookup.cards, notice=lookup.notice, generator_key=generator_key,
+        closest_match=lookup.closest_match,
+    )
     _store_draft(context, draft_id, draft)
 
     await _show_preview(status, context, user, draft_id, draft)
@@ -293,7 +330,8 @@ async def _show_preview(
         position=draft.position,
         total=len(draft.candidates),
         can_save=not already_saved,
-        can_regenerate=_generator(context).supports_regenerate,
+        can_regenerate=_generator(context, draft.generator_key).supports_regenerate,
+        can_ask_agent=draft.closest_match and context.bot_data.get(FALLBACK_KEY) is not None,
     )
     if keyboard is None:
         # Nothing left to do with this draft
@@ -354,8 +392,8 @@ async def _remove_keyboard(context: ContextTypes.DEFAULT_TYPE, chat_id: int, mes
         pass
 
 
-def _generator(context: ContextTypes.DEFAULT_TYPE) -> CardGenerator:
-    return context.bot_data[GENERATOR_KEY]
+def _generator(context: ContextTypes.DEFAULT_TYPE, key: str = GENERATOR_KEY) -> CardGenerator:
+    return context.bot_data[key]
 
 
 def _drafts(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Draft]:

@@ -12,6 +12,8 @@ EDIT_FIELD = "field"     # edit one field; arg: field key
 EDIT_FEEDBACK = "ask"    # describe a change for the generator (agent mode)
 DISCARD = "discard"
 CANCEL_EDIT = "keep"
+ASK_AGENT = "ai"          # not found in the dictionary: describe it with Claude
+SKIP_AGENT = "noai"       # not found: leave it in /missing
 
 
 def callback(action: str, draft_id: str, arg: str | None = None) -> str:
@@ -31,6 +33,7 @@ def preview_keyboard(
     total: int,
     can_save: bool,
     can_regenerate: bool,
+    can_ask_agent: bool = False,
 ) -> InlineKeyboardMarkup | None:
     """Buttons under a card preview. `position`/`total`: which of several meanings is shown."""
 
@@ -47,6 +50,10 @@ def preview_keyboard(
             f"🔀 Other meaning ({position + 1}/{total})",
             callback_data=callback(NEXT_MEANING, draft_id),
         )])
+
+    if can_ask_agent:
+        # A closest-match guess may be the wrong word: look up exactly what was typed
+        rows.append([InlineKeyboardButton("🤖 Ask AI", callback_data=callback(ASK_AGENT, draft_id))])
 
     if can_save:
         rows.append([
@@ -76,6 +83,13 @@ def edit_menu_keyboard(
 
     rows.append([InlineKeyboardButton("↩️ Back to card", callback_data=callback(CANCEL_EDIT, draft_id))])
     return InlineKeyboardMarkup(rows)
+
+
+def not_found_keyboard(draft_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("🤖 Ask AI", callback_data=callback(ASK_AGENT, draft_id)),
+        InlineKeyboardButton("⏭ Skip", callback_data=callback(SKIP_AGENT, draft_id)),
+    ]])
 
 
 def cancel_edit_keyboard(draft_id: str) -> InlineKeyboardMarkup:

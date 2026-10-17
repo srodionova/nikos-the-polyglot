@@ -40,6 +40,8 @@ def build_application() -> Application:
     )
 
     application.bot_data[add_word.GENERATOR_KEY] = _card_generator()
+    use_fallback = settings.card_source == "dictionary" and settings.agent_fallback
+    application.bot_data[add_word.FALLBACK_KEY] = AgentSdkCardGenerator() if use_fallback else None
 
     application.add_handlers(start.handlers)
     application.add_handlers(review.handlers)

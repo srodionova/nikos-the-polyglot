@@ -41,6 +41,18 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
 
 Pending database migrations are applied automatically on startup.
 
+## Commands
+
+| Command | |
+|---|---|
+| *(any word)* | Look up a word and add it to your list |
+| `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
+| `/practice` | Quiz yourself on random words in a mode you pick; doesn't change the schedule |
+| `/list [search]` | Browse, search, edit and delete your words |
+| `/stats` | Progress: word stages, due cards, accuracy, streak |
+| `/reminders` | Daily reminder time and your time zone |
+| `/settings` | Study and translation languages |
+
 ## Development
 
 ```

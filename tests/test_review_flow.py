@@ -12,6 +12,7 @@ from telegram.ext import ApplicationHandlerStop
 
 from language_learning_bot.bot.handlers import review
 from language_learning_bot.bot.keyboards import review as kb
+from language_learning_bot.config import settings
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.models import Direction, PartOfSpeech, QuizMode, ReviewCard, ReviewLog, Word
 from language_learning_bot.repositories.users import UserRepository
@@ -158,13 +159,14 @@ async def test_full_flashcard_round(sessionmaker, context):
     card_id = challenge(context).card_id
     query = await tap(context, kb.SHOW, card_id)
     assert "meaning of γράφω" in screen(query)
+    assert "❌ forgot · 😬 hard · 🙂 good · 😎 easy" in screen(query)
     labels = buttons(query)
-    assert labels[:3] == ["Again · 1m", "Hard · 6m", "Good · 10m"]
+    assert labels[:3] == ["❌ 1m", "😬 6m", "🙂 10m"]
     # FSRS fuzzes review intervals by a day or two, so only check it's measured in days
-    assert labels[3].startswith("Easy · ") and labels[3].endswith("d")
+    assert labels[3].startswith("😎 ") and labels[3].endswith("d")
 
     query = await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
-    assert "Good · next in 10m" in screen(query)
+    assert "🙂 Good · next in 10m" in screen(query)
 
     [log] = await logs(sessionmaker)
     assert log.rating == fsrs.Rating.Good
@@ -248,7 +250,7 @@ async def test_stop(sessionmaker, context):
 
 
 async def test_daily_new_card_limit(sessionmaker, context, monkeypatch):
-    monkeypatch.setattr(review.settings, "new_cards_per_day", 1)
+    monkeypatch.setattr(settings, "new_cards_per_day", 1)
     await add_words(sessionmaker, "πρώτο", "δεύτερο")
 
     await start_review(context)

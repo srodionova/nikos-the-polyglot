@@ -76,6 +76,27 @@ class ReviewRepository:
 
         return result.scalar_one()
 
+    async def reviews_since(
+        self,
+        user_id: int,
+        language: str,
+        since: datetime,
+    ) -> list[tuple[datetime, int]]:
+        """(reviewed_at, rating) of every answer since `since`."""
+
+        result = await self.session.execute(
+            select(ReviewLog.reviewed_at, ReviewLog.rating)
+            .join(ReviewCard, ReviewCard.id == ReviewLog.review_card_id)
+            .join(Word, Word.id == ReviewCard.word_id)
+            .where(
+                Word.user_id == user_id,
+                Word.language == language,
+                ReviewLog.reviewed_at >= since,
+            )
+        )
+
+        return [(reviewed_at, rating) for reviewed_at, rating in result]
+
     async def record(
         self,
         card: ReviewCard,

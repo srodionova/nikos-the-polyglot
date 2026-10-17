@@ -14,7 +14,7 @@ dependencies = [
     "fsrs>=6.3.2",
     "pydantic>=2.14.1",
     "python-dotenv>=1.2.3",
-    "python-telegram-bot>=22.8",
+    "python-telegram-bot[job-queue]>=22.8",
     "sqlalchemy[asyncio]>=2.0.54",
 ]
 

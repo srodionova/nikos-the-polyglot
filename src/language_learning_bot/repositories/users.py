@@ -68,3 +68,13 @@ class UserRepository:
         await self.session.commit()
 
         return user
+
+    async def with_reminders(self) -> list[User]:
+
+        result = await self.session.execute(
+            select(User).where(
+                User.reminder_hour.is_not(None)
+            )
+        )
+
+        return list(result.scalars())

@@ -38,4 +38,4 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **4. Review v1** — `/review` with flashcard mode + FSRS scheduling; rating buttons show the next interval; daily new-card limit; recall direction unlocks the day after recognition; siblings never shown on the same day.
 - [x] **5. Review v2** — multiple choice, fill the gap, type the answer; mode picked by FSRS stability and direction (recognition stays multiple choice); forgiving grading (accents/typo/article/form → Hard) with an "I was right" override.
 - [x] **5b. Practice** — `/practice`: rounds of 10 random words in a chosen mode (mixed, multiple choice, fill the gap, typing); scored, never touches the schedule.
-- [ ] **6. Polish** — `/stats`, `/list`, delete/edit cards, daily due-card reminders.
+- [x] **6. Polish** — `/stats` (stages, due counts, accuracy, streak), `/list` (browse, accent-insensitive search, edit and delete saved words), `/reminders` (daily reminder at a chosen hour, per-user time zone that also defines review days).

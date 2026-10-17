@@ -12,7 +12,7 @@ Rules (similar to Anki):
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone, tzinfo
 
 import fsrs
 
@@ -28,8 +28,10 @@ class Queue:
     early: bool = False              # `cards` are learning cards shown before their due time
 
 
-def day_start(moment: datetime) -> datetime:
-    return datetime.combine(moment.date(), time.min, tzinfo=timezone.utc)
+def day_start(moment: datetime, tz: tzinfo = timezone.utc) -> datetime:
+    """Midnight (in `tz`) of the day `moment` falls on, as an aware datetime."""
+    local = moment.astimezone(tz)
+    return datetime.combine(local.date(), time.min, tzinfo=tz)
 
 
 def build_queue(
@@ -37,10 +39,12 @@ def build_queue(
     now: datetime,
     new_allowance: int,
     learn_ahead: timedelta,
+    tz: tzinfo = timezone.utc,
 ) -> Queue:
+    """`tz`: the learner's time zone; "today" and "tomorrow" follow their midnight."""
 
-    today = day_start(now)
-    tomorrow = today + timedelta(days=1)
+    today = day_start(now, tz)
+    tomorrow = day_start(today + timedelta(days=1, hours=12), tz)  # DST-safe next midnight
 
     reviews: list[ReviewCard] = []
     new: list[ReviewCard] = []

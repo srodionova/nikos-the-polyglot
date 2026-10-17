@@ -1,7 +1,7 @@
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import add_word, review, start
+from language_learning_bot.bot.handlers import add_word, reminders, review, start, stats, words
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
@@ -15,6 +15,9 @@ async def _on_startup(application: Application) -> None:
     await application.bot.set_my_commands([
         BotCommand("review", "Review words that are due"),
         BotCommand("practice", "Quiz yourself in a mode you pick"),
+        BotCommand("list", "Browse, search and edit your words"),
+        BotCommand("stats", "Your progress"),
+        BotCommand("reminders", "Daily reminder and time zone"),
         BotCommand("settings", "Change languages"),
     ])
 
@@ -39,10 +42,18 @@ def build_application() -> Application:
 
     application.add_handlers(start.handlers)
     application.add_handlers(review.handlers)
-    # Typed quiz answers are checked first; anything else falls through to the add-word flow
+    application.add_handlers(stats.handlers)
+    application.add_handlers(words.handlers)
+    application.add_handlers(reminders.handlers)
+    # Text routing, most specific first: a typed time zone, a saved-word edit, a quiz answer;
+    # anything else falls through to the add-word flow
+    application.add_handlers(reminders.text_handlers, group=reminders.TEXT_HANDLER_GROUP)
+    application.add_handlers(words.text_handlers, group=words.TEXT_HANDLER_GROUP)
     application.add_handlers(review.text_handlers, group=review.TEXT_HANDLER_GROUP)
     # Last: catches any text message that isn't a command
     application.add_handlers(add_word.handlers)
+
+    reminders.schedule_jobs(application)
 
     return application
 

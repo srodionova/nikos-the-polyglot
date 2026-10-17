@@ -28,7 +28,6 @@ from telegram.ext import (
 )
 
 from language_learning_bot.bot.keyboards import review as kb
-from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
@@ -47,7 +46,7 @@ from language_learning_bot.services.review.modes import (
     short_translation,
 )
 from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
-from language_learning_bot.services.review.queue import build_queue, day_start
+from language_learning_bot.services.review.due import load_queue
 
 SESSION_KEY = "review_session"  # in user_data
 
@@ -184,6 +183,13 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     review_session.message_id = query.message.message_id
     user = await _load_user(query.from_user.id)
 
+    if not await _card_exists(user, card_id):
+        # The word was deleted (/list) while its card was on screen
+        review_session.challenge = None
+        html, keyboard = await _next_screen(context, user, "<i>🗑 That word was deleted.</i>")
+        await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        return
+
     match action:
         case kb.SHOW:
             html, keyboard = await _flashcard_answer_screen(user, card_id)
@@ -244,6 +250,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     result = grade(answer, challenge.expected, language, lemma=challenge.lemma)
 
     await _remove_keyboard(context, review_session)
+
+    if not await _card_exists(user, challenge.card_id):
+        review_session.challenge = None
+        html, keyboard = await _next_screen(context, user, "<i>🗑 That word was deleted.</i>")
+        await _send(update.message, review_session, html, keyboard)
+        raise ApplicationHandlerStop
 
     if result.verdict is Verdict.WRONG:
         challenge.phase = Phase.MISTAKE_PENDING
@@ -341,9 +353,7 @@ async def _next_screen(
     now = utcnow()
 
     async with SessionLocal() as session:
-        repo = ReviewRepository(session)
-        cards = await repo.all_cards(user.id, language.code)
-        introduced_today = await repo.count_new_introduced_since(user.id, language.code, day_start(now))
+        cards, queue = await load_queue(ReviewRepository(session), user, language.code, now)
 
     if not cards:
         context.user_data.pop(SESSION_KEY, None)
@@ -351,13 +361,6 @@ async def _next_screen(
 
     if review_session.practice is not None:
         return _next_practice_screen(context, user, language, cards, now, result_line)
-
-    queue = build_queue(
-        cards,
-        now,
-        new_allowance=settings.new_cards_per_day - introduced_today,
-        learn_ahead=timedelta(minutes=settings.learn_ahead_minutes),
-    )
 
     if not queue.cards:
         context.user_data.pop(SESSION_KEY, None)
@@ -520,6 +523,7 @@ async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, Inlin
         language.render(CardData.from_word(card.word)),
         "",
         "<i>How well did you remember?</i>",
+        f"<i>{kb.RATING_LEGEND}</i>",
     ])
 
     return html, kb.rating_keyboard(card.id, scheduler.preview(card, utcnow()))
@@ -595,6 +599,11 @@ def _practice_summary(review_session: ReviewSession, stopped: bool) -> str:
         lines.append(f"Correct: {practice.correct} / {answered}")
     lines.append("Send /practice for another round.")
     return "\n".join(lines)
+
+
+async def _card_exists(user: User, card_id: int) -> bool:
+    async with SessionLocal() as session:
+        return await ReviewRepository(session).get(card_id, user.id) is not None
 
 
 async def _load_user(telegram_id: int) -> User | None:

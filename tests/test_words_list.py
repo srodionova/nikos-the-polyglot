@@ -1,0 +1,206 @@
+"""/list: browse, search, open, edit, delete."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from telegram.ext import ApplicationHandlerStop
+
+from language_learning_bot.bot.handlers import review, words
+from language_learning_bot.bot.keyboards import review as review_kb
+from language_learning_bot.bot.keyboards import words as kb
+from language_learning_bot.models import PartOfSpeech, ReviewCard, Word
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
+
+TELEGRAM_ID = 3003
+
+
+@pytest.fixture
+async def sessionmaker(engine, monkeypatch):
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(words, "SessionLocal", maker)
+    monkeypatch.setattr(review, "SessionLocal", maker)
+
+    async with maker() as session:
+        repo = UserRepository(session)
+        user = await repo.create(TELEGRAM_ID, "tester", "Test")
+        await repo.update(user, study_language="el", native_language="en")
+
+    return maker
+
+
+async def add_word(sessionmaker, lemma: str, translation: str, pos=PartOfSpeech.VERB, forms=None) -> int:
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        word = await WordRepository(session).create(
+            user_id=user.id, language="el", native_language="en", lemma=lemma,
+            part_of_speech=pos, translation=translation, forms=forms or {"present": lemma},
+        )
+        return word.id
+
+
+@pytest.fixture
+def context():
+    return SimpleNamespace(user_data={}, bot_data={}, bot=AsyncMock(), args=[])
+
+
+async def send_list(context, *args: str) -> MagicMock:
+    context.args = list(args)
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock()
+    await words.list_command(update, context)
+    return update.message.reply_text.await_args
+
+
+async def tap(context, action: str, word_id=None, arg=None) -> MagicMock:
+    update = MagicMock()
+    update.callback_query.data = kb.callback(action, word_id, arg)
+    update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.message = MagicMock(message_id=600)
+    update.callback_query.answer = AsyncMock()
+    update.callback_query.edit_message_text = AsyncMock()
+    await words.on_callback(update, context)
+    return update.callback_query.edit_message_text.await_args
+
+
+async def send_text(context, text: str) -> tuple[MagicMock | None, bool]:
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.effective_chat.id = TELEGRAM_ID
+    update.message.text = text
+    update.message.reply_text = AsyncMock()
+    try:
+        await words.on_text(update, context)
+    except ApplicationHandlerStop:
+        return update.message.reply_text.await_args, True
+    return None, False
+
+
+def labels(call) -> list[str]:
+    keyboard = call.kwargs.get("reply_markup")
+    return [b.text for row in keyboard.inline_keyboard for b in row] if keyboard else []
+
+
+async def test_list_newest_first_with_stage_icons(sessionmaker, context):
+    await add_word(sessionmaker, "γράφω", "to write, pen")
+    await add_word(sessionmaker, "δρόμος", "road", PartOfSpeech.NOUN,
+                   {"gender": "masculine", "nominative_singular": "ο δρόμος"})
+
+    call = await send_list(context)
+
+    text = call.args[0]
+    assert "📖 <b>Your words</b> (2)" in text
+    assert text.index("ο δρόμος") < text.index("γράφω")
+    assert "1. 🆕 <b>ο δρόμος</b> — road" in text
+    assert "2. 🆕 <b>γράφω</b> — to write" in text
+    assert labels(call) == ["1", "2"]
+
+
+async def test_pagination(sessionmaker, context):
+    for i in range(23):
+        await add_word(sessionmaker, f"λέξη{i:02}", f"word {i}")
+
+    call = await send_list(context)
+    assert "page 1/3" in call.args[0]
+    assert labels(call)[-1] == "Next ▶"
+
+    call = await tap(context, kb.PAGE, arg=2)
+    assert "page 3/3" in call.args[0]
+    assert labels(call) == ["1", "2", "3", "◀ Previous"]
+
+
+async def test_search_ignores_accents_and_matches_translations(sessionmaker, context):
+    await add_word(sessionmaker, "γράφω", "to write")
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    assert "1 found" in (await send_list(context, "γραφ")).args[0]
+    assert "τρώω" in (await send_list(context, "eat")).args[0]
+    assert "Nothing found" in (await send_list(context, "xyz")).args[0]
+
+
+async def test_open_word_shows_card_and_schedule(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+
+    call = await tap(context, kb.OPEN, word_id)
+
+    assert "<b>γράφω</b>" in call.args[0]
+    assert "🇬🇷 → 🇬🇧: not started" in call.args[0]
+    assert labels(call) == ["✏️ Edit", "🗑 Delete", "↩️ Back to list"]
+
+
+async def test_edit_saved_word(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+
+    menu = await tap(context, kb.EDIT, word_id)
+    assert labels(menu) == ["Translation", "Present", "Past", "Future", "↩️ Back"]
+
+    await tap(context, kb.FIELD, word_id, "aorist")
+    reply, consumed = await send_text(context, "έγραψα")
+
+    assert consumed
+    assert "✅ Saved" in reply.args[0]
+    assert "past: έγραψα" in reply.args[0]
+    async with sessionmaker() as session:
+        assert (await session.get(Word, word_id)).forms["aorist"] == "έγραψα"
+
+
+async def test_edit_present_to_existing_word_is_refused(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    await tap(context, kb.FIELD, word_id, "present")
+    reply, _ = await send_text(context, "τρώω")
+
+    assert "already in your list" in reply.args[0]
+    assert context.user_data[words.EDITING_KEY][0] == word_id  # still waiting for a value
+
+
+async def test_text_passes_through_without_pending_edit(sessionmaker, context):
+    await add_word(sessionmaker, "γράφω", "to write")
+    await tap(context, kb.EDIT, word_id=1)  # menu open, no field picked
+
+    assert await send_text(context, "σπίτι") == (None, False)
+
+
+async def test_delete_with_confirmation(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    confirm = await tap(context, kb.DELETE, word_id)
+    assert "Delete <b>γράφω</b>?" in confirm.args[0]
+
+    call = await tap(context, kb.CONFIRM_DELETE, word_id)
+
+    assert "🗑 Deleted <b>γράφω</b>." in call.args[0]
+    assert "(1)" in call.args[0]
+    async with sessionmaker() as session:
+        assert await session.get(Word, word_id) is None
+        assert len((await session.execute(select(ReviewCard))).scalars().all()) == 2
+
+
+async def test_review_survives_word_deleted_mid_card(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock(return_value=MagicMock(chat_id=TELEGRAM_ID, message_id=1))
+    await review.review_command(update, context)
+    card_id = context.user_data[review.SESSION_KEY].challenge.card_id
+
+    await tap(context, kb.CONFIRM_DELETE, word_id)  # deletes the word on screen (first added)
+
+    query = MagicMock()
+    query.callback_query.data = review_kb.callback(review_kb.SHOW, card_id)
+    query.callback_query.from_user.id = TELEGRAM_ID
+    query.callback_query.answer = AsyncMock()
+    query.callback_query.edit_message_text = AsyncMock()
+    await review.on_callback(query, context)
+
+    text = query.callback_query.edit_message_text.await_args.args[0]
+    assert "That word was deleted" in text
+    assert "<b>τρώω</b>" in text

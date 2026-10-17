@@ -18,12 +18,22 @@ NEXT = "next"          # after a wrong answer: accept Again and continue
 I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
 STOP = "stop"
 
-RATING_LABELS = {
-    fsrs.Rating.Again: "Again",
-    fsrs.Rating.Hard: "Hard",
-    fsrs.Rating.Good: "Good",
-    fsrs.Rating.Easy: "Easy",
+# Buttons show only the emoji: four "Good · 10m"-style labels get truncated on Telegram Desktop
+RATING_EMOJI = {
+    fsrs.Rating.Again: "❌",
+    fsrs.Rating.Hard: "😬",
+    fsrs.Rating.Good: "🙂",
+    fsrs.Rating.Easy: "😎",
 }
+
+RATING_LABELS = {
+    fsrs.Rating.Again: "❌ Again",
+    fsrs.Rating.Hard: "😬 Hard",
+    fsrs.Rating.Good: "🙂 Good",
+    fsrs.Rating.Easy: "😎 Easy",
+}
+
+RATING_LEGEND = "❌ forgot · 😬 hard · 🙂 good · 😎 easy"
 
 
 def callback(action: str, card_id: int | None = None, arg: int | None = None) -> str:
@@ -60,10 +70,10 @@ def rating_keyboard(card_id: int, intervals: dict[fsrs.Rating, timedelta]) -> In
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
-                f"{label} · {format_interval(intervals[rating])}",
+                f"{emoji} {format_interval(intervals[rating])}",
                 callback_data=callback(RATE, card_id, rating.value),
             )
-            for rating, label in RATING_LABELS.items()
+            for rating, emoji in RATING_EMOJI.items()
         ],
         _stop_row(),
     ])

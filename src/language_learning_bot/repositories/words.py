@@ -82,6 +82,38 @@ class WordRepository:
 
         return word
 
+    async def list_all(
+        self,
+        user_id: int,
+        language: str,
+    ) -> list[Word]:
+        """All of the user's words in `language`, most recently added first."""
+
+        result = await self.session.execute(
+            select(Word)
+            .where(
+                Word.user_id == user_id,
+                Word.language == language,
+            )
+            .order_by(Word.created_at.desc(), Word.id.desc())
+        )
+
+        return list(result.scalars())
+
+    async def update(
+        self,
+        word: Word,
+        **fields: Any,
+    ) -> Word:
+        """Change fields of a saved word. Raises IntegrityError if it would duplicate another word."""
+
+        for name, value in fields.items():
+            setattr(word, name, value)
+
+        await self.session.commit()
+
+        return word
+
     async def count(
         self,
         user_id: int,

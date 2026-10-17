@@ -146,3 +146,22 @@ def test_review_card_is_not_shown_early():
 
     assert queue.cards == []
     assert queue.next_available == NOW + timedelta(minutes=9)
+
+
+def test_days_follow_the_learners_time_zone():
+    from zoneinfo import ZoneInfo
+
+    athens = ZoneInfo("Europe/Athens")  # UTC+3 in October
+    word = make_word("σπίτι")
+    # Recognition reviewed at 01:00 Athens time, which is still "yesterday" in UTC
+    late_night = datetime(2026, 10, 17, 22, 0, tzinfo=timezone.utc)
+    reviewed(recognition(word), at=late_night, due=late_night + timedelta(days=5))
+
+    now = datetime(2026, 10, 18, 8, 0, tzinfo=timezone.utc)  # 11:00 Athens, same Athens day
+    cards = word.review_cards
+
+    # In UTC the review was "yesterday", so recall would unlock; in Athens it's the same day
+    assert build_queue(cards, now, 20, LEARN_AHEAD).cards == [recall(word)]
+    athens_queue = build_queue(cards, now, 20, LEARN_AHEAD, tz=athens)
+    assert athens_queue.cards == []
+    assert athens_queue.next_available == datetime(2026, 10, 19, tzinfo=athens)

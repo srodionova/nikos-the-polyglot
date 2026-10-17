@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from html import escape
 
 from pydantic import BaseModel
 
@@ -91,3 +92,17 @@ class LanguageProfile(ABC):
     @abstractmethod
     def render(self, card: CardData) -> str:
         """Telegram HTML for a card."""
+
+    def headword(self, card: CardData) -> str:
+        """How the word is shown on its own, e.g. with an article for nouns."""
+        return card.lemma
+
+    def render_front(self, card: CardData, recall: bool) -> str:
+        """Telegram HTML for the question side of a flashcard.
+
+        recall=False: show the word, the learner recalls the meaning.
+        recall=True: show the meaning, the learner recalls the word.
+        """
+        if recall:
+            return f"<b>{escape(card.translation)}</b> · <i>{card.part_of_speech.value}</i>"
+        return f"<b>{escape(self.headword(card))}</b> · <i>{card.part_of_speech.value}</i>"

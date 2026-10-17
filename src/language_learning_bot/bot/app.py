@@ -1,7 +1,7 @@
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import add_word, start
+from language_learning_bot.bot.handlers import add_word, review, start
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
@@ -13,6 +13,7 @@ from language_learning_bot.services.dictionary.store import DictionaryStore
 
 async def _on_startup(application: Application) -> None:
     await application.bot.set_my_commands([
+        BotCommand("review", "Practice your words"),
         BotCommand("settings", "Change languages"),
     ])
 
@@ -36,6 +37,7 @@ def build_application() -> Application:
     application.bot_data[add_word.GENERATOR_KEY] = _card_generator()
 
     application.add_handlers(start.handlers)
+    application.add_handlers(review.handlers)
     # Last: catches any text message that isn't a command
     application.add_handlers(add_word.handlers)
 

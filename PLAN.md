@@ -35,6 +35,6 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **1. Cleanup & skeleton** — single package in `src/`, `.env` gitignored, bot startup, `/start` onboarding, `/settings`.
 - [x] **2. Data model** — `Word` (lemma, part of speech, translation, examples, forms as JSON), `ReviewCard` (FSRS state per word × direction), `ReviewLog` (answer history). Alembic migrations run on startup.
 - [x] **3. Add-word flow** — send any form (or a native-language word) → Agent SDK builds the card → preview with Save / Regenerate / Edit (free-text correction) / Discard → duplicate check by lemma + part of speech.
-- [ ] **4. Review v1** — `/review` with flashcard mode + FSRS scheduling.
+- [x] **4. Review v1** — `/review` with flashcard mode + FSRS scheduling; rating buttons show the next interval; daily new-card limit; recall direction unlocks the day after recognition; siblings never shown on the same day.
 - [ ] **5. Review v2** — multiple choice, fill the gap, type the answer; mode selection by maturity.
 - [ ] **6. Polish** — `/stats`, `/list`, delete/edit cards, daily due-card reminders.

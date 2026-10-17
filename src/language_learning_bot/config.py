@@ -14,6 +14,11 @@ class Settings:
     card_source: str = os.getenv("CARD_SOURCE", "dictionary")
     dictionary_dir: str = os.getenv("DICTIONARY_DIR", "data")
 
+    # Review: new cards introduced per day (UTC), and how far ahead learning cards
+    # (the 1-10 minute steps after "Again") may be shown so a session doesn't stall
+    new_cards_per_day: int = int(os.getenv("NEW_CARDS_PER_DAY", "20"))
+    learn_ahead_minutes: int = int(os.getenv("LEARN_AHEAD_MINUTES", "20"))
+
     # Card generation with the Claude Agent SDK (CARD_SOURCE=agent)
     card_model: str = os.getenv("CARD_MODEL", "claude-opus-5-5")
     card_effort: str = os.getenv("CARD_EFFORT", "medium")

@@ -14,6 +14,8 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
    # Optional (defaults shown)
    CARD_SOURCE=dictionary   # or "agent" to generate cards with Claude
    DICTIONARY_DIR=data
+   NEW_CARDS_PER_DAY=20     # new cards introduced per day (UTC)
+   LEARN_AHEAD_MINUTES=20   # show cards in 1-10 min learning steps early
    CARD_MODEL=claude-opus-5-5   # agent mode only
    CARD_EFFORT=medium
    CARD_TIMEOUT_SECONDS=120

@@ -172,13 +172,17 @@ exact text of the word as it appears in the sentence.
             notes=notes or None,
         )
 
+    def headword(self, card: CardData) -> str:
+        if card.part_of_speech is PartOfSpeech.NOUN:
+            return card.forms.get("nominative_singular", card.lemma)
+        return card.lemma
+
     def render(self, card: CardData) -> str:
         forms = card.forms
-        headword = card.lemma
+        headword = self.headword(card)
         pos_label = card.part_of_speech.value
 
         if card.part_of_speech is PartOfSpeech.NOUN:
-            headword = forms.get("nominative_singular", headword)
             if forms.get("gender"):
                 pos_label = f"noun, {_GENDER_ABBR[forms['gender']]}"
 

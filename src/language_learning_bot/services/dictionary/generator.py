@@ -3,7 +3,7 @@
 import asyncio
 
 from language_learning_bot.languages.base import InvalidInput, LanguageProfile, NativeLanguage
-from language_learning_bot.services.cards.generator import CardGenerationError
+from language_learning_bot.services.cards.generator import CardGenerationError, Lookup
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.store import DictionaryStore, Match
 
@@ -26,7 +26,7 @@ class DictionaryCardGenerator:
         native: NativeLanguage,
         previous: CardData | None = None,
         feedback: str | None = None,
-    ) -> list[CardData]:
+    ) -> Lookup:
 
         store = self.dictionaries.get(language.code)
         if store is None:
@@ -34,12 +34,17 @@ class DictionaryCardGenerator:
 
         # SQLite calls are blocking; keep them off the event loop
         matches = await asyncio.to_thread(store.lookup, text)
+        notice = None
+
+        if not matches:
+            matches = await asyncio.to_thread(store.lookup_typo, text)
+            notice = f"🔤 «{text}» isn't in the dictionary, so here's the closest match."
 
         if not matches:
             suggestions = await asyncio.to_thread(store.suggest, text)
             raise InvalidInput(f"I couldn't find «{text}» in the dictionary.", suggestions)
 
-        return [_with_notes(match, native) for match in matches]
+        return Lookup([_with_notes(match, native) for match in matches], notice)
 
 
 def _with_notes(match: Match, native: NativeLanguage) -> CardData:

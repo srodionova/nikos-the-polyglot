@@ -8,11 +8,15 @@ Schema:
 """
 
 import sqlite3
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from rapidfuzz import process
+from rapidfuzz.distance import OSA
+
 from language_learning_bot.services.cards.models import CardData
-from language_learning_bot.services.dictionary.normalize import normalize
+from language_learning_bot.services.dictionary.normalize import normalize, sound_key
 
 SCHEMA = """
 CREATE TABLE entries (
@@ -43,6 +47,15 @@ class Match:
     form: str                # the stored form that matched the input
     description: str | None  # grammatical description of `form`, if it isn't the lemma
     is_lemma: bool
+    sense_count: int = 0     # number of meanings: a rough stand-in for how common the word is
+
+
+def max_typos(sound: str) -> int:
+    """Allowed differences for a typo match. Short words are within one letter of too many
+    others, so they only match spellings that sound the same."""
+    if len(sound) < 4:
+        return 0
+    return 1 if len(sound) < 7 else 2
 
 
 class DictionaryStore:
@@ -58,13 +71,19 @@ class DictionaryStore:
             check_same_thread=False,
         )
 
+        # For typo-tolerant lookups: every stored form grouped by how it sounds
+        self._keys_by_sound: dict[str, list[str]] = defaultdict(list)
+        for (key,) in self._connection.execute("SELECT DISTINCT key FROM forms"):
+            self._keys_by_sound[sound_key(key)].append(key)
+        self._sounds = list(self._keys_by_sound)
+
     def lookup(self, text: str, limit: int = 5) -> list[Match]:
         """Entries that have `text` as their lemma or one of their forms, best first."""
 
         text = text.strip()
         rows = self._connection.execute(
             """
-            SELECT e.id, e.card, f.form, f.description, f.is_lemma
+            SELECT e.id, e.card, e.sense_count, f.form, f.description, f.is_lemma
             FROM forms f JOIN entries e ON e.id = f.entry_id
             WHERE f.key = ?
             """,
@@ -72,19 +91,56 @@ class DictionaryStore:
         ).fetchall()
 
         def rank(row):
-            entry_id, _, form, _, is_lemma = row
+            entry_id, _, _, form, _, is_lemma = row
             exact = form.lower() == text.lower()
             # Entry ids follow Wiktionary page order, where the main part of speech comes first
             return (not exact, not is_lemma, entry_id)
 
         matches = []
         seen_cards = set()
-        for _, card_json, form, description, is_lemma in sorted(rows, key=rank):
+        for _, card_json, sense_count, form, description, is_lemma in sorted(rows, key=rank):
             # The same entry can match through several identical-looking forms
             if card_json in seen_cards:
                 continue
             seen_cards.add(card_json)
-            matches.append(Match(CardData.model_validate_json(card_json), form, description, bool(is_lemma)))
+            matches.append(Match(
+                CardData.model_validate_json(card_json), form, description, bool(is_lemma), sense_count,
+            ))
+
+        return matches[:limit]
+
+    def lookup_typo(self, text: str, limit: int = 5) -> list[Match]:
+        """Closest entries for a word that isn't in the dictionary as typed.
+
+        Compares how words sound first (γραφο = γράφω, θαλασα = θάλασσα), then allows
+        1-2 more differences (γαρφω -> γράφω; swapped letters count as one). Ties go to
+        fewer letter differences, then dictionary forms, then words with more meanings.
+        """
+        sound = sound_key(text)
+        typed = normalize(text)
+        if not sound:
+            return []
+
+        close_sounds = process.extract(
+            sound, self._sounds, scorer=OSA.distance, score_cutoff=max_typos(sound), limit=50,
+        )
+
+        candidates = []
+        for close_sound, sound_distance, _ in close_sounds:
+            for key in self._keys_by_sound[close_sound]:
+                letter_distance = OSA.distance(typed, key)
+                for match in self.lookup(key):
+                    candidates.append((sound_distance, letter_distance, not match.is_lemma, -match.sense_count, match))
+
+        candidates.sort(key=lambda candidate: candidate[:4])
+
+        matches = []
+        seen_cards = set()
+        for *_, match in candidates:
+            card_json = match.card.model_dump_json()
+            if card_json not in seen_cards:
+                seen_cards.add(card_json)
+                matches.append(match)
 
         return matches[:limit]
 

@@ -50,6 +50,8 @@ class Draft:
     text: str
     candidates: list[CardData]
     position: int = 0
+    # Shown above the preview, e.g. "closest match" for a typo; not part of the card
+    notice: str | None = None
     # Positions already in the user's list: they can be viewed but not saved again
     saved: set[int] = field(default_factory=set)
 
@@ -229,7 +231,7 @@ async def _generate_preview(
 
     generator = _generator(context)
     try:
-        candidates = await generator.generate(text, language, native, previous=previous, feedback=feedback)
+        lookup = await generator.generate(text, language, native, previous=previous, feedback=feedback)
     except InvalidInput as error:
         reply = f"🤔 {escape(error.message)}"
         if error.suggestions:
@@ -251,7 +253,7 @@ async def _generate_preview(
             await MissingWordRepository(session).resolve(user.id, language.code, text)
 
     draft_id = draft_id or uuid.uuid4().hex[:8]
-    draft = Draft(text=text, candidates=candidates)
+    draft = Draft(text=text, candidates=lookup.cards, notice=lookup.notice)
     _store_draft(context, draft_id, draft)
 
     await _show_preview(status, context, user, draft_id, draft)
@@ -283,6 +285,8 @@ async def _show_preview(
     html = language.render(card)
     if already_saved:
         html = "📚 <b>Already in your list</b>\n\n" + html
+    if draft.notice:
+        html = f"<i>{escape(draft.notice)}</i>\n\n" + html
 
     keyboard = kb.preview_keyboard(
         draft_id,

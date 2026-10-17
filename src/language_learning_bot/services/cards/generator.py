@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Protocol
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, ResultMessage, query
@@ -16,6 +17,12 @@ logger = logging.getLogger(__name__)
 
 class CardGenerationError(Exception):
     """Generation failed for a technical reason (CLI missing, timeout, bad output)."""
+
+
+@dataclass
+class Lookup:
+    cards: list[CardData]       # best match first; several when the input is ambiguous
+    notice: str | None = None   # shown above the preview, not saved with the card
 
 
 class CardGenerator(Protocol):
@@ -35,7 +42,7 @@ class CardGenerator(Protocol):
         native: NativeLanguage,
         previous: CardData | None = None,
         feedback: str | None = None,
-    ) -> list[CardData]:
+    ) -> Lookup:
         """Build cards for `text`, best match first (several when the input is ambiguous).
         With `previous` + `feedback`, revise that card instead.
 
@@ -66,7 +73,7 @@ class AgentSdkCardGenerator:
         native: NativeLanguage,
         previous: CardData | None = None,
         feedback: str | None = None,
-    ) -> list[CardData]:
+    ) -> Lookup:
 
         response_model = language.response_model
 
@@ -108,7 +115,7 @@ class AgentSdkCardGenerator:
             raise CardGenerationError("Claude returned a card in an unexpected shape") from error
 
         # Raises InvalidInput for non-words
-        return [language.to_card(response)]
+        return Lookup([language.to_card(response)])
 
     @staticmethod
     async def _run(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:

@@ -13,6 +13,7 @@ from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.missing_words import MissingWordRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.cards.generator import Lookup
 from language_learning_bot.services.cards.models import CardData
 
 TELEGRAM_ID = 1001
@@ -41,10 +42,12 @@ class FakeGenerator:
         if text.lower() == "xyz":
             raise InvalidInput("Not a Greek word", ["ξέρω"])
         if text == "καλά":
-            return [KALA_ADVERB, KALOS]
+            return Lookup([KALA_ADVERB, KALOS])
+        if text == "γραφο":
+            return Lookup([GRAFO], notice="🔤 «γραφο» isn't in the dictionary, so here's the closest match.")
         if feedback:
-            return [previous.model_copy(update={"translation": "to write, to text"})]
-        return [GRAFO]
+            return Lookup([previous.model_copy(update={"translation": "to write, to text"})])
+        return Lookup([GRAFO])
 
 
 @pytest.fixture
@@ -359,3 +362,19 @@ async def test_agent_mode_does_not_save_missing_words(sessionmaker):
 
     assert "Saved to your list" not in last_text(status)
     assert await missing_words(sessionmaker) == []
+
+
+async def test_typo_shows_closest_match_with_notice_not_saved(sessionmaker, context):
+    status, draft_id = await send_word(context, "γραφο")
+
+    assert "closest match" in last_text(status)
+    assert "<b>γράφω</b>" in last_text(status)
+    assert await missing_words(sessionmaker) == []  # a typo, not a missing word
+
+    message = await tap(context, kb.SAVE, draft_id)
+
+    assert "closest match" not in last_text(message)
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        word = await WordRepository(session).find(user.id, "el", "γράφω", PartOfSpeech.VERB)
+        assert word.notes is None

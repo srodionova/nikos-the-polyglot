@@ -45,7 +45,7 @@ Pending database migrations are applied automatically on startup.
 
 | Command | |
 |---|---|
-| *(any word)* | Look up a word and add it to your list |
+| *(any word)* | Look up a word in any form and add it to your list; accents are optional and typos are tolerated (closest match) |
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
 | `/practice` | Quiz yourself on random words in a mode you pick; doesn't change the schedule |
 | `/list [search]` | Browse, search, edit and delete your words |

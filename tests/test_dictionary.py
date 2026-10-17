@@ -187,15 +187,52 @@ def test_suggest_by_prefix(store):
 async def test_generator_adds_notes_and_raises_for_unknown(store):
     generator = DictionaryCardGenerator({"el": store})
 
-    cards = await generator.generate("έγραψα", greek, NATIVE_LANGUAGES["en"])
-    assert cards[0].notes == "έγραψα — first-person singular simple past of γράφω"
+    lookup = await generator.generate("έγραψα", greek, NATIVE_LANGUAGES["en"])
+    assert lookup.cards[0].notes == "έγραψα — first-person singular simple past of γράφω"
+    assert lookup.notice is None
 
-    cards = await generator.generate("γράφω", greek, NATIVE_LANGUAGES["ru"])
-    assert "only has English" in cards[0].notes
+    lookup = await generator.generate("γράφω", greek, NATIVE_LANGUAGES["ru"])
+    assert "only has English" in lookup.cards[0].notes
 
     with pytest.raises(InvalidInput) as raised:
-        await generator.generate("δρομ", greek, NATIVE_LANGUAGES["en"])
-    assert raised.value.suggestions == ["δρόμος"]
+        await generator.generate("ξξξξ", greek, NATIVE_LANGUAGES["en"])
+    assert raised.value.suggestions == []
+
+
+@pytest.mark.parametrize(("typo", "lemma"), [
+    ("γραφο", "γράφω"),     # ο for ω
+    ("γαρφω", "γράφω"),     # swapped letters
+    ("δρομοι", "δρόμος"),   # ι for οι, matching a form
+    ("δρομοσσ", "δρόμος"),  # extra letter in a longer word
+])
+def test_typo_lookup(store, typo, lemma):
+    assert store.lookup_typo(typo)[0].card.lemma == lemma
+
+
+def test_typo_lookup_is_strict_for_short_words(store):
+    # 3 letters: one letter off from καλά, but short words only match same-sounding spellings
+    assert store.lookup_typo("κλα") == []
+    # 4+ letters: one difference is allowed
+    assert store.lookup_typo("κλαα")[0].card.lemma == "καλά"
+
+
+async def test_generator_marks_typo_matches_with_a_notice(store):
+    generator = DictionaryCardGenerator({"el": store})
+
+    lookup = await generator.generate("γραφο", greek, NATIVE_LANGUAGES["en"])
+
+    assert lookup.cards[0].lemma == "γράφω"
+    assert "closest match" in lookup.notice
+
+
+def test_sound_key_merges_same_sounding_spellings():
+    from language_learning_bot.services.dictionary.normalize import sound_key
+
+    assert sound_key("γράφω") == sound_key("γραφο")
+    assert sound_key("θάλασσα") == sound_key("θαλασα")
+    assert sound_key("παιδί") == sound_key("πεδι")
+    assert sound_key("ευχαριστώ") == "ευχαριστο"  # ευ is /ev/, not /i/
+    assert sound_key("ούτε") != sound_key("ίτε")
 
 
 @pytest.mark.parametrize(("lemma", "aorist", "expected"), [

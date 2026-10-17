@@ -1,0 +1,40 @@
+# Language Learning Bot — Plan
+
+Telegram bot for memorizing foreign-language words. Greek first, other languages later.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Card generation | Claude Agent SDK, behind a `CardGenerator` interface so it can be swapped for the plain Claude API. Output is strict JSON, validated with Pydantic. |
+| Scheduling | Spaced repetition with FSRS (`fsrs` package), ratings Again / Hard / Good / Easy. |
+| Review directions | Both: target → native and native → target, tracked as separate review items. |
+| Quiz modes | Flashcard + self-grade, multiple choice, fill the gap, type the answer. Mode picked by card maturity. |
+| Translation language | Per user, chosen at `/start`, changeable via `/settings`. |
+| Hosting | Long polling on a Mac for now. |
+
+### Quiz modes → FSRS rating
+
+| Mode | Used when | Rating |
+|---|---|---|
+| Flashcard + self-grade | New cards | User taps Again / Hard / Good / Easy |
+| Multiple choice | Early learning | Correct → Good, wrong → Again |
+| Fill the gap | Intermediate | Correct → Good, wrong → Again |
+| Type the answer | Mature cards | Exact → Good/Easy, accent typo → Hard, wrong → Again |
+
+## Greek card templates
+
+Modern Greek has no infinitive; the dictionary form is the 1st person singular present.
+
+- **Verb:** present (γράφω) + aorist (έγραψα) + future (θα γράψω). Translation. Example.
+- **Noun:** article + nominative, genitive singular, plural (ο δρόμος, του δρόμου, οι δρόμοι). Translation. Example.
+- **Adjective:** masculine / feminine / neuter × singular / plural, nominative + accusative (shown as a table). Translation. Example.
+
+## Milestones
+
+- [x] **1. Cleanup & skeleton** — single package in `src/`, `.env` gitignored, bot startup, `/start` onboarding, `/settings`.
+- [x] **2. Data model** — `Word` (lemma, part of speech, translation, examples, forms as JSON), `ReviewCard` (FSRS state per word × direction), `ReviewLog` (answer history). Alembic migrations run on startup.
+- [ ] **3. Add-word flow** — send any form → Agent SDK builds the card → preview with Save / Regenerate / Edit → duplicate check by lemma.
+- [ ] **4. Review v1** — `/review` with flashcard mode + FSRS scheduling.
+- [ ] **5. Review v2** — multiple choice, fill the gap, type the answer; mode selection by maturity.
+- [ ] **6. Polish** — `/stats`, `/list`, delete/edit cards, daily due-card reminders.

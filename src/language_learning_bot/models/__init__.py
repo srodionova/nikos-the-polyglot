@@ -1,0 +1,14 @@
+# Import every model here so Base.metadata knows about all tables
+from language_learning_bot.models.review import Direction, QuizMode, ReviewCard, ReviewLog
+from language_learning_bot.models.user import User
+from language_learning_bot.models.word import PartOfSpeech, Word
+
+__all__ = [
+    "Direction",
+    "PartOfSpeech",
+    "QuizMode",
+    "ReviewCard",
+    "ReviewLog",
+    "User",
+    "Word",
+]

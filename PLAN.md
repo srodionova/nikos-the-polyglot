@@ -39,3 +39,28 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **5. Review v2** — multiple choice, fill the gap, type the answer; mode picked by FSRS stability and direction (recognition stays multiple choice); forgiving grading (accents/typo/article/form → Hard) with an "I was right" override.
 - [x] **5b. Practice** — `/practice`: rounds of 10 random words in a chosen mode (mixed, multiple choice, fill the gap, typing); scored, never touches the schedule.
 - [x] **6. Polish** — `/stats` (stages, due counts, accuracy, streak), `/list` (browse, accent-insensitive search, edit and delete saved words), `/reminders` (daily reminder at a chosen hour, per-user time zone that also defines review days).
+
+## After milestone 6
+
+- [x] **Offline dictionary as the default card source** — English Wiktionary via kaikki.org (`uv run import-dictionary el` → `data/dictionary-el.db`); any inflected form finds its dictionary form; ambiguous forms cycle with "Other meaning". English translations only.
+- [x] **Future tense derivation** — for verb pages without a conjugation table, the future is derived from the aorist (>99% correct when it answers; irregular patterns left blank).
+- [x] **modern-greek-inflexion (MIT)** — at build time fills missing verb past/future (only for pages without any table, so imperfective-only verbs like ξέρω stay as they are) and repairs broken or missing adjective tables; Latin-letter typos and imperfects mislabeled as "past" are discarded. Verbs with past + future: 3,026 → 3,312.
+- [x] **Edit fields** — ✏️ Edit menu (translation, present, past, future) on previews and on saved words (`/list`).
+- [x] **Typo tolerance** — no exact match → closest match by sound (ο/ω, ι/η/υ/ει/οι, ε/αι, double consonants), then 1–2 letter differences (rapidfuzz, ~15 ms).
+- [x] **`/missing`** — words the dictionary doesn't have are kept per user; removed once found or described by AI.
+- [x] **AI fallback** — "🤖 Ask AI" on every dictionary card and on "not found" replies (with "⏭ Skip"); nothing is sent to the AI until tapped. `AGENT_FALLBACK=false` turns it off; `CARD_SOURCE=agent` uses the AI for everything.
+- [x] **UI details** — flashcard rating buttons as emoji + interval (fit on Telegram Desktop); "⏭ Skip" on flashcards (Easy for new words, Good otherwise).
+
+### Sources checked and rejected
+
+- Ancient Greek dictionary (DjVu scan): different language stage, OCR-only, likely copyrighted.
+- `greek-stemmer-pos`: returns bare stems (ΓΡΑΦ), not lemmas or forms; GPL; unmaintained.
+
+### Open ideas
+
+- Tatoeba example sentences for the ~1/3 of words without examples (also enables more fill-the-gap).
+- Words Wiktionary only lists as "variant of …" (μιλώ → μιλάω): reuse the main verb's forms.
+- Russian translations: Russian Wiktionary (~13k Greek senses) or the AI.
+- KELLY frequency/CEFR list (CC BY-NC-SA) for "suggest words for my level".
+- `describe-missing` command or /missing button: describe all missing words with the AI in one go.
+- Smaller: custom reminder time; shorter flashcard front buttons if truncated; rename "Ask Claude to change…" to "Ask AI to change…"; noun fields (genitive, plural) in the Edit menu.

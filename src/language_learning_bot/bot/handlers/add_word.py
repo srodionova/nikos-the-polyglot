@@ -60,8 +60,6 @@ class Draft:
     saved: set[int] = field(default_factory=set)
     # Which generator made the cards (bot_data key): decides Regenerate / "Ask Claude to change"
     generator_key: str = GENERATOR_KEY
-    # The cards are only the closest match for a typo: offer to ask the agent about `text`
-    closest_match: bool = False
 
     @property
     def card(self) -> CardData:
@@ -287,10 +285,7 @@ async def _generate_preview(
         await MissingWordRepository(session).resolve(user.id, language.code, text)
 
     draft_id = draft_id or uuid.uuid4().hex[:8]
-    draft = Draft(
-        text=text, candidates=lookup.cards, notice=lookup.notice, generator_key=generator_key,
-        closest_match=lookup.closest_match,
-    )
+    draft = Draft(text=text, candidates=lookup.cards, notice=lookup.notice, generator_key=generator_key)
     _store_draft(context, draft_id, draft)
 
     await _show_preview(status, context, user, draft_id, draft)
@@ -331,7 +326,9 @@ async def _show_preview(
         total=len(draft.candidates),
         can_save=not already_saved,
         can_regenerate=_generator(context, draft.generator_key).supports_regenerate,
-        can_ask_agent=draft.closest_match and context.bot_data.get(FALLBACK_KEY) is not None,
+        # Any dictionary card may be the wrong word (a typo guess, or an accentless spelling
+        # that matches another word); the AI can look up exactly what was typed
+        can_ask_agent=draft.generator_key == GENERATOR_KEY and context.bot_data.get(FALLBACK_KEY) is not None,
     )
     if keyboard is None:
         # Nothing left to do with this draft

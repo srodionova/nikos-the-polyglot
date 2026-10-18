@@ -1,6 +1,6 @@
 """/reminders settings and the reminder job."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -46,12 +46,17 @@ async def set_user(sessionmaker, **fields):
 
 
 async def add_word(sessionmaker, lemma="γράφω"):
+    """A word added the day before NOW, so it's due at the pinned NOW whatever the real date."""
     user = await get_user(sessionmaker)
     async with sessionmaker() as session:
-        await WordRepository(session).create(
+        word = await WordRepository(session).create(
             user_id=user.id, language="el", native_language="en", lemma=lemma,
             part_of_speech=PartOfSpeech.VERB, translation="to write",
         )
+        word.created_at = NOW - timedelta(days=1)
+        for card in word.review_cards:
+            card.due = NOW - timedelta(days=1)
+        await session.commit()
 
 
 @pytest.fixture

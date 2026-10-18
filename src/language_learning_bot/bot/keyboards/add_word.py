@@ -52,7 +52,7 @@ def preview_keyboard(
         )])
 
     if can_ask_agent:
-        # A closest-match guess may be the wrong word: look up exactly what was typed
+        # The dictionary's card may not be the word meant: look up exactly what was typed
         rows.append([InlineKeyboardButton("🤖 Ask AI", callback_data=callback(ASK_AGENT, draft_id))])
 
     if can_save:

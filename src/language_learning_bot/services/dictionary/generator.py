@@ -35,18 +35,16 @@ class DictionaryCardGenerator:
         # SQLite calls are blocking; keep them off the event loop
         matches = await asyncio.to_thread(store.lookup, text)
         notice = None
-        closest_match = False
 
         if not matches:
             matches = await asyncio.to_thread(store.lookup_typo, text)
             notice = f"🔤 «{text}» isn't in the dictionary, so here's the closest match."
-            closest_match = True
 
         if not matches:
             suggestions = await asyncio.to_thread(store.suggest, text)
             raise InvalidInput(f"I couldn't find «{text}» in the dictionary.", suggestions)
 
-        return Lookup([_with_notes(match, native) for match in matches], notice, closest_match)
+        return Lookup([_with_notes(match, native) for match in matches], notice)
 
 
 def _with_notes(match: Match, native: NativeLanguage) -> CardData:

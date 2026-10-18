@@ -44,9 +44,7 @@ class FakeGenerator:
         if text == "καλά":
             return Lookup([KALA_ADVERB, KALOS])
         if text == "γραφο":
-            return Lookup(
-                [GRAFO], notice="🔤 «γραφο» isn't in the dictionary, so here's the closest match.", closest_match=True,
-            )
+            return Lookup([GRAFO], notice="🔤 «γραφο» isn't in the dictionary, so here's the closest match.")
         if feedback:
             return Lookup([previous.model_copy(update={"translation": "to write, to text"})])
         return Lookup([GRAFO])
@@ -485,15 +483,19 @@ async def test_closest_match_offers_ask_ai_for_the_typed_word(sessionmaker):
     assert "🤖 Ask AI" not in button_labels(message)
 
 
-async def test_exact_match_has_no_ask_ai(sessionmaker):
+async def test_every_dictionary_card_offers_ask_ai(sessionmaker):
+    # An exact dictionary hit can still be the wrong word (e.g. an accentless spelling
+    # of another word), so the AI is offered there too
     context = make_context(fallback=FakeAgent())
 
-    status, _ = await send_word(context, "έγραψα")
+    status, draft_id = await send_word(context, "έγραψα")
+    assert "🤖 Ask AI" in button_labels(status)
 
-    assert "🤖 Ask AI" not in button_labels(status)
+    message = await tap(context, kb.NEXT_MEANING, draft_id)  # stays on re-render
+    assert "🤖 Ask AI" in button_labels(message)
 
 
-async def test_closest_match_without_fallback_has_no_ask_ai(sessionmaker, context):
-    status, _ = await send_word(context, "γραφο")
-
-    assert "🤖 Ask AI" not in button_labels(status)
+async def test_no_ask_ai_without_fallback(sessionmaker, context):
+    for word in ("γραφο", "έγραψα"):
+        status, _ = await send_word(context, word)
+        assert "🤖 Ask AI" not in button_labels(status)

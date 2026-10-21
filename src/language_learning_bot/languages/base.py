@@ -120,20 +120,21 @@ class LanguageProfile(ABC):
         """Telegram HTML for the back of a review card.
 
         Unlike render() (a dictionary entry), it leads with the side the learner had to
-        recall, set apart in a quote block, and marks the stressed letter for spelling.
+        recall, bold on a line of its own, and marks the stressed letter for spelling.
+        (Not a quote block: Telegram draws those in a smaller font, so the answer got skipped.)
         """
         word = f"<b>{mark_stress(self.headword(card))}</b>"
         meaning = escape(card.translation, quote=False)
         pos = f"<i>{escape(self.pos_label(card))}</i>"
 
         if recall:
-            lines = [f"{native.flag} {meaning} · {pos}", f"<blockquote>{self.flag} {word}</blockquote>"]
+            lines = [f"{native.flag} {meaning} · {pos}", "", f"👉 {self.flag} {word}"]
         else:
-            lines = [f"{self.flag} {word} · {pos}", f"<blockquote>{native.flag} <b>{meaning}</b></blockquote>"]
+            lines = [f"{self.flag} {word} · {pos}", "", f"👉 {native.flag} <b>{meaning}</b>"]
 
         forms = self.answer_forms(card)
         if forms:
-            lines.append(f"📚 {forms}")
+            lines += ["", f"📚 {forms}"]
 
         for example in card.examples:
             lines += [

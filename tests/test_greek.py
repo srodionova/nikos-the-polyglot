@@ -164,7 +164,7 @@ def test_mark_stress_underlines_the_accented_letter():
 def test_review_answer_leads_with_the_meaning_for_recognition():
     html = greek.render_answer(greek.to_card(VERB), recall=False, native=ENGLISH)
 
-    assert html.startswith("🇬🇷 <b>γρ<u>ά</u>φω</b> · <i>verb</i>\n<blockquote>🇬🇧 <b>to write</b></blockquote>")
+    assert html.startswith("🇬🇷 <b>γρ<u>ά</u>φω</b> · <i>verb</i>\n\n👉 🇬🇧 <b>to write</b>\n")
     assert "📚 έγραψα <i>(past)</i> · θα γράψω <i>(future)</i>" in html
     assert "💬 <i>Χθες <b>έγραψα</b> ένα γράμμα.</i>" in html
 
@@ -172,7 +172,7 @@ def test_review_answer_leads_with_the_meaning_for_recognition():
 def test_review_answer_leads_with_the_spelling_for_recall():
     html = greek.render_answer(greek.to_card(NOUN), recall=True, native=ENGLISH)
 
-    assert html.startswith("🇬🇧 road, street · <i>noun, m.</i>\n<blockquote>🇬🇷 <b>ο δρ<u>ό</u>μος</b></blockquote>")
+    assert html.startswith("🇬🇧 road, street · <i>noun, m.</i>\n\n👉 🇬🇷 <b>ο δρ<u>ό</u>μος</b>\n")
     assert "📚 του δρόμου <i>(gen.)</i> · οι δρόμοι <i>(pl.)</i>" in html
 
 

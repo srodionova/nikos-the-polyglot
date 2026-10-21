@@ -66,3 +66,22 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - KELLY frequency/CEFR list (CC BY-NC-SA) for "suggest words for my level".
 - `describe-missing` command or /missing button: describe all missing words with the AI in one go.
 - Smaller: custom reminder time; shorter flashcard front buttons if truncated; rename "Ask Claude to change…" to "Ask AI to change…"; noun fields (genitive, plural) in the Edit menu.
+
+### Learning techniques to discuss
+
+Proposed after the review-layout work; to be discussed before building. Recommended order: 1–3 first
+(they build on data the bot already has and work offline), then 4–5 (use the AI fallback).
+
+1. **Audio**: a voice message with the word and example on answer cards, plus a dictation mode (hear it,
+   type it). Links sound to spelling (ι/η/υ/ει/οι sound alike). Free and offline via macOS `say -v Melina`.
+2. **Form drills**: quiz the stored forms, not just the meaning: "γράφω → past?" (έγραψα), "δρόμος →
+   article?" (ο). Irregular verbs (λέω → είπα → θα πω) benefit most.
+3. **Leech handling**: a word failed ~4 times gets flagged and offered AI help: a memory hook, a simpler
+   example, or a contrast with the word it's confused with.
+4. **Write your own sentence** with a known word; the AI gives a short correction (generation effect).
+5. **Short stories**: a weekly 5–8 sentence A2/B1 story from the learner's own words.
+6. **Word families**: related/derived words on the card (γράφω → γράμμα, γραφείο, συγγραφέας), from
+   Wiktionary's "related terms" in the offline dictionary.
+7. **Confusable pairs**: quiz look-alikes side by side (πίνω / πεινάω, παίρνω / πέρνω).
+8. Smaller: pictures for concrete nouns; level/frequency-based word suggestions (see KELLY above);
+   a confidence check before the answer is shown.

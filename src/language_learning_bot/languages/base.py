@@ -50,10 +50,16 @@ class LanguageProfile(ABC):
 
     # Wiktionary extract (kaikki.org JSONL) used to build the offline dictionary
     kaikki_url: str | None = None
+    # WikDict English -> study language dictionary (SQLite), for adding words by their translation
+    translations_url: str | None = None
 
     @property
     def label(self) -> str:
         return f"{self.flag} {self.name}"
+
+    def is_written_in(self, text: str) -> bool:
+        """True if `text` is in this language's script; otherwise it's taken as a translation to look up."""
+        return True
 
     def card_from_wiktionary(self, entry: dict) -> CardData | None:
         """Convert one kaikki.org entry to a card; None if it isn't a headword (e.g. an inflected form)."""

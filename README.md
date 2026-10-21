@@ -26,7 +26,8 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
    (translations are English only); for words it doesn't have, the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the
    Claude Agent SDK, which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set).
 
-3. Build the offline dictionary (downloads ~25 MB of Wiktionary data from kaikki.org, takes ~10 s):
+3. Build the offline dictionary (downloads ~25 MB of Wiktionary data from kaikki.org, takes ~15 s,
+   plus a 12 MB English–Greek dictionary from WikDict so you can also add words by typing them in English):
 
    ```
    uv run import-dictionary el
@@ -91,4 +92,5 @@ Dictionary data comes from [Wiktionary](https://en.wiktionary.org/) (CC BY-SA 4.
 via the machine-readable extracts at [kaikki.org](https://kaikki.org/) (Wiktextract).
 Verb forms missing from Wiktionary and broken or missing adjective tables are generated with
 [modern-greek-inflexion](https://github.com/PicusZeus/modern-greek-inflexion) (MIT) when the
-dictionary is built.
+dictionary is built. Words typed in English are translated with the [WikDict](https://www.wikdict.com/)
+English–Greek dictionary (CC BY-SA, built from Wiktionary's translation tables).

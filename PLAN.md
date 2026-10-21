@@ -51,6 +51,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **AI fallback** — "🤖 Ask AI" on every dictionary card and on "not found" replies (with "⏭ Skip"); nothing is sent to the AI until tapped. `AGENT_FALLBACK=false` turns it off; `CARD_SOURCE=agent` uses the AI for everything.
 - [x] **UI details** — flashcard rating buttons as emoji + interval (fit on Telegram Desktop); "⏭ Skip" on flashcards (Easy for new words, Good otherwise).
 - [x] **Review answer layout** — the back of a review card (and the screen after a mistake) is no longer a dictionary entry: the side to recall comes first in a quote block, the stressed letter is underlined, forms fit on one 📚 line, examples follow with their translation. The add-word preview and /list keep the full dictionary view.
+- [x] **Add words in English** — text without Greek letters is looked up in WikDict's English–Greek dictionary (Wiktionary translation tables, downloaded by `import-dictionary`); each Greek translation the offline dictionary has becomes a candidate card, best first. Translations it lacks are offered as "Did you mean" plus 🤖 Ask AI. A home-made reverse index from Greek glosses (ranked by a word-frequency list) was tried first and dropped in favour of the curated dictionary.
 
 ### Sources checked and rejected
 

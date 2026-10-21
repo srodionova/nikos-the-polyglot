@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import sqlite3
 
 import pytest
 
@@ -13,6 +14,7 @@ from language_learning_bot.services.dictionary.generator import DictionaryCardGe
 from language_learning_bot.services.dictionary.importer import build
 from language_learning_bot.services.dictionary.normalize import normalize
 from language_learning_bot.services.dictionary.store import DictionaryStore
+from language_learning_bot.services.dictionary.translations import TranslationIndex
 
 greek = STUDY_LANGUAGES["el"]
 
@@ -379,3 +381,63 @@ def test_library_future_with_dropped_prefix_is_rejected():
 
     assert _library_dependent("επαναπροσδιορίζω", {"προσδιορίσω"}) is None
     assert _library_dependent("μαθαίνω", {"μάθω"}) == "μάθω"
+
+
+@pytest.fixture(scope="module")
+def translations(tmp_path_factory) -> TranslationIndex:
+    path = tmp_path_factory.mktemp("wikdict") / "translations-el.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE simple_translation(written_rep TEXT, trans_list, max_score, rel_importance)")
+        connection.executemany("INSERT INTO simple_translation VALUES (?, ?, 100, 1)", [
+            ("write", "γράφω | συγγράφω"),
+            ("road", "[[δρόμος|δρόμο]] | οδός"),
+            ("Greece", "Ελλάδα"),
+            ("well", "καλα | καλά"),  # an unaccented spelling must not match καλά
+            ("cuttlefish", "σουπιά"),
+        ])
+    return TranslationIndex(path)
+
+
+def test_translation_index(translations):
+    assert translations.lookup("to write") == ["γράφω", "συγγράφω"]
+    assert translations.lookup("Road") == ["δρόμος", "οδός"]  # any case; link markup removed
+    assert translations.lookup("greece") == ["Ελλάδα"]
+    assert translations.lookup("nothing") == []
+
+
+def test_greek_script_check():
+    assert greek.is_written_in("γράφω")
+    assert greek.is_written_in("ο δρόμος")
+    assert not greek.is_written_in("to write")
+
+
+async def test_english_input_finds_greek_cards(store, translations):
+    generator = DictionaryCardGenerator({"el": store}, {"el": translations})
+
+    lookup = await generator.generate("to write", greek, NATIVE_LANGUAGES["en"])
+    assert [card.lemma for card in lookup.cards] == ["γράφω"]  # συγγράφω isn't in the dictionary
+    assert lookup.notice == "🔎 Greek word for «to write»"
+
+    lookup = await generator.generate("well", greek, NATIVE_LANGUAGES["en"])
+    assert [card.lemma for card in lookup.cards] == ["καλά"]
+
+
+async def test_english_input_without_cards(store, translations):
+    generator = DictionaryCardGenerator({"el": store}, {"el": translations})
+
+    # Translated, but the Greek dictionary has no card: the translations become suggestions
+    with pytest.raises(InvalidInput) as raised:
+        await generator.generate("cuttlefish", greek, NATIVE_LANGUAGES["en"])
+    assert raised.value.suggestions == ["σουπιά"]
+
+    with pytest.raises(InvalidInput) as raised:
+        await generator.generate("xyzzy", greek, NATIVE_LANGUAGES["en"])
+    assert raised.value.suggestions == []
+
+
+async def test_english_input_without_translation_index(store):
+    generator = DictionaryCardGenerator({"el": store})
+
+    with pytest.raises(InvalidInput) as raised:
+        await generator.generate("write", greek, NATIVE_LANGUAGES["en"])
+    assert "uv run import-dictionary el" in raised.value.message

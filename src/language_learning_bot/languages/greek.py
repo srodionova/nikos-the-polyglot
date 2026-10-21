@@ -85,6 +85,11 @@ class Greek(LanguageProfile):
     name = "Greek"
     flag = "🇬🇷"
     kaikki_url = "https://kaikki.org/dictionary/Greek/kaikki.org-dictionary-Greek.jsonl.gz"
+    translations_url = "https://download.wikdict.com/dictionaries/sqlite/2/en-el.sqlite3"
+
+    def is_written_in(self, text: str) -> bool:
+        # Greek and Coptic, Greek Extended
+        return any("\u0370" <= char <= "\u03ff" or "\u1f00" <= char <= "\u1fff" for char in text)
 
     def card_from_wiktionary(self, entry: dict) -> CardData | None:
         if greek_wiktionary.is_form_entry(entry):

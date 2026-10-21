@@ -7,8 +7,9 @@ from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
-from language_learning_bot.services.dictionary.importer import dictionary_path
+from language_learning_bot.services.dictionary.importer import dictionary_path, translations_path
 from language_learning_bot.services.dictionary.store import DictionaryStore
+from language_learning_bot.services.dictionary.translations import TranslationIndex
 
 
 async def _on_startup(application: Application) -> None:
@@ -76,7 +77,13 @@ def _card_generator() -> CardGenerator:
                         f"Dictionary for '{code}' not found at {path}. Build it with: uv run import-dictionary {code}"
                     )
                 dictionaries[code] = DictionaryStore(path)
-            return DictionaryCardGenerator(dictionaries)
+            # Optional: without it, words typed in English get a hint to download it
+            translations = {
+                code: TranslationIndex(translations_path(code))
+                for code in STUDY_LANGUAGES
+                if translations_path(code).exists()
+            }
+            return DictionaryCardGenerator(dictionaries, translations)
 
         case other:
             raise RuntimeError(f"Unknown CARD_SOURCE={other!r}; use 'dictionary' or 'agent'")

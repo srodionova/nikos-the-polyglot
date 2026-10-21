@@ -2,6 +2,9 @@
 
     uv run import-dictionary el            # download (cached) and build data/dictionary-el.db
     uv run import-dictionary el --refresh  # re-download the source data first
+
+It also downloads the language's WikDict English dictionary (data/translations-el.sqlite3),
+used as is, so words can be added by their English translation.
 """
 
 import argparse
@@ -37,6 +40,10 @@ def dictionary_path(language_code: str) -> Path:
     return Path(settings.dictionary_dir) / f"dictionary-{language_code}.db"
 
 
+def translations_path(language_code: str) -> Path:
+    return Path(settings.dictionary_dir) / f"translations-{language_code}.sqlite3"
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("language", choices=sorted(STUDY_LANGUAGES))
@@ -50,21 +57,27 @@ def main(argv: list[str] | None = None) -> None:
     stats = build(language, source, output)
     print(f"Built {output}: {stats['entries']} entries, {stats['forms']} forms")
 
+    if language.translations_url is not None:
+        _fetch(language.translations_url, translations_path(language.code), args.refresh)
+
 
 def download(language: LanguageProfile, refresh: bool = False) -> Path:
     if language.kaikki_url is None:
         sys.exit(f"No dictionary source configured for {language.name}")
 
-    target = Path(settings.dictionary_dir) / f"kaikki-{language.code}.jsonl.gz"
+    return _fetch(language.kaikki_url, Path(settings.dictionary_dir) / f"kaikki-{language.code}.jsonl.gz", refresh)
+
+
+def _fetch(url: str, target: Path, refresh: bool) -> Path:
     if target.exists() and not refresh:
         print(f"Using cached {target} (pass --refresh to re-download)")
         return target
 
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".part")
-    print(f"Downloading {language.kaikki_url} ...")
+    print(f"Downloading {url} ...")
 
-    with urllib.request.urlopen(language.kaikki_url, timeout=60) as response, partial.open("wb") as file:
+    with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as file:
         shutil.copyfileobj(response, file)
 
     partial.replace(target)

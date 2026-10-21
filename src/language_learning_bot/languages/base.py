@@ -1,3 +1,4 @@
+import unicodedata
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from html import escape
@@ -101,6 +102,45 @@ class LanguageProfile(ABC):
         """How the word is shown on its own, e.g. with an article for nouns."""
         return card.lemma
 
+    def pos_label(self, card: CardData) -> str:
+        """Part of speech as shown next to the word, e.g. "noun, f." where gender matters."""
+        return card.part_of_speech.value
+
+    def answer_forms(self, card: CardData) -> str | None:
+        """One compact line of the forms worth memorizing, for the back of a review card."""
+        return None
+
+    def render_answer(self, card: CardData, recall: bool, native: NativeLanguage) -> str:
+        """Telegram HTML for the back of a review card.
+
+        Unlike render() (a dictionary entry), it leads with the side the learner had to
+        recall, set apart in a quote block, and marks the stressed letter for spelling.
+        """
+        word = f"<b>{mark_stress(self.headword(card))}</b>"
+        meaning = escape(card.translation, quote=False)
+        pos = f"<i>{escape(self.pos_label(card))}</i>"
+
+        if recall:
+            lines = [f"{native.flag} {meaning} · {pos}", f"<blockquote>{self.flag} {word}</blockquote>"]
+        else:
+            lines = [f"{self.flag} {word} · {pos}", f"<blockquote>{native.flag} <b>{meaning}</b></blockquote>"]
+
+        forms = self.answer_forms(card)
+        if forms:
+            lines.append(f"📚 {forms}")
+
+        for example in card.examples:
+            lines += [
+                "",
+                f"💬 <i>{highlight(example.text, example.word_form)}</i>",
+                f"      ↳ {escape(example.translation, quote=False)}",
+            ]
+
+        if card.notes:
+            lines += ["", f"💡 {escape(card.notes, quote=False)}"]
+
+        return "\n".join(lines)
+
     def render_front(self, card: CardData, recall: bool) -> str:
         """Telegram HTML for the question side of a flashcard.
 
@@ -110,3 +150,25 @@ class LanguageProfile(ABC):
         if recall:
             return f"<b>{escape(card.translation)}</b> · <i>{card.part_of_speech.value}</i>"
         return f"<b>{escape(self.headword(card))}</b> · <i>{card.part_of_speech.value}</i>"
+
+
+_ACUTE = "́"  # combining acute: the Greek tonos and other stress marks
+
+
+def mark_stress(text: str) -> str:
+    """Escape `text` and underline each accented letter, so the stress stands out: θ<u>ά</u>λασσα."""
+    marked = []
+    for char in text:
+        escaped = escape(char, quote=False)
+        marked.append(f"<u>{escaped}</u>" if _ACUTE in unicodedata.normalize("NFD", char) else escaped)
+    return "".join(marked)
+
+
+def highlight(text: str, word_form: str) -> str:
+    """Escape `text` and bold the first occurrence of `word_form`."""
+    start = text.find(word_form) if word_form else -1
+    if start == -1:
+        return escape(text, quote=False)
+
+    end = start + len(word_form)
+    return f"{escape(text[:start], quote=False)}<b>{escape(word_form, quote=False)}</b>{escape(text[end:], quote=False)}"

@@ -512,15 +512,11 @@ def _distractors(language: LanguageProfile, card: ReviewCard, all_cards: list[Re
 
 
 async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, InlineKeyboardMarkup]:
-    language = STUDY_LANGUAGES[user.study_language]
-
     async with SessionLocal() as session:
         card = await ReviewRepository(session).get(card_id, user.id)
 
     html = "\n".join([
-        _direction_label(user, card),
-        "",
-        language.render(CardData.from_word(card.word)),
+        _render_answer(user, card),
         "",
         "<i>How well did you remember?</i>",
         f"<i>{kb.RATING_LEGEND}</i>",
@@ -537,7 +533,6 @@ async def _mistake_screen(
     """The full card after a wrong answer or "Don't know", so the learner sees what was right."""
 
     challenge = review_session.challenge
-    language = STUDY_LANGUAGES[user.study_language]
 
     async with SessionLocal() as session:
         card = await ReviewRepository(session).get(challenge.card_id, user.id)
@@ -547,13 +542,19 @@ async def _mistake_screen(
         lines.append(detail)
     if challenge.expected:
         lines.append(f"Correct: <b>{escape(challenge.expected)}</b>")
-    lines += ["", _direction_label(user, card), "", language.render(CardData.from_word(card.word))]
+    lines += ["", _render_answer(user, card)]
 
     keyboard = kb.after_mistake_keyboard(
         challenge.card_id,
         can_override=challenge.phase is Phase.MISTAKE_PENDING,
     )
     return "\n".join(lines), keyboard
+
+
+def _render_answer(user: User, card: ReviewCard) -> str:
+    language = STUDY_LANGUAGES[user.study_language]
+    recall = card.direction == Direction.RECALL
+    return language.render_answer(CardData.from_word(card.word), recall, NATIVE_LANGUAGES[user.native_language])
 
 
 def _direction_label(user: User, card: ReviewCard) -> str:

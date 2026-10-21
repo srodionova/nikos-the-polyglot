@@ -12,6 +12,7 @@ from language_learning_bot.languages.base import (
     InvalidInput,
     LanguageProfile,
     NativeLanguage,
+    highlight,
 )
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData, Example
@@ -185,16 +186,8 @@ exact text of the word as it appears in the sentence.
         return card.lemma
 
     def render(self, card: CardData) -> str:
-        forms = card.forms
-        headword = self.headword(card)
-        pos_label = card.part_of_speech.value
-
-        if card.part_of_speech is PartOfSpeech.NOUN:
-            if forms.get("gender"):
-                pos_label = f"noun, {_GENDER_ABBR[forms['gender']]}"
-
         lines = [
-            f"<b>{escape(headword)}</b> · <i>{pos_label}</i>",
+            f"<b>{escape(self.headword(card))}</b> · <i>{self.pos_label(card)}</i>",
             escape(card.translation),
         ]
 
@@ -205,13 +198,37 @@ exact text of the word as it appears in the sentence.
         if card.examples:
             lines.append("")
             for example in card.examples:
-                lines.append(f"📝 <i>{_highlight(example.text, example.word_form)}</i>")
+                lines.append(f"📝 <i>{highlight(example.text, example.word_form)}</i>")
                 lines.append(f"     {escape(example.translation)}")
 
         if card.notes:
             lines += ["", f"💡 {escape(card.notes)}"]
 
         return "\n".join(lines)
+
+    def pos_label(self, card: CardData) -> str:
+        gender = card.forms.get("gender")
+        if card.part_of_speech is PartOfSpeech.NOUN and gender:
+            return f"noun, {_GENDER_ABBR[gender]}"
+        return super().pos_label(card)
+
+    def answer_forms(self, card: CardData) -> str | None:
+        forms = card.forms
+
+        match card.part_of_speech:
+            case PartOfSpeech.VERB:
+                # The present is the headword already
+                parts = [(forms.get("aorist"), "past"), (forms.get("future"), "future")]
+            case PartOfSpeech.NOUN:
+                parts = [(forms.get("genitive_singular"), "gen."), (forms.get("nominative_plural"), "pl.")]
+            case PartOfSpeech.ADJECTIVE:
+                # Just the three genders: the full table lives in the dictionary view (/list)
+                parts = [((forms.get(gender) or {}).get("nom_sg"), abbr) for gender, abbr in _GENDER_ABBR.items()]
+            case _:
+                parts = []
+
+        shown = [f"{escape(form)} <i>({label})</i>" for form, label in parts if form]
+        return " · ".join(shown) or None
 
     @staticmethod
     def _render_forms(card: CardData) -> list[str]:
@@ -250,12 +267,3 @@ exact text of the word as it appears in the sentence.
 
         return []
 
-
-def _highlight(text: str, word_form: str) -> str:
-    """Escape `text` and bold the first occurrence of `word_form`."""
-    start = text.find(word_form) if word_form else -1
-    if start == -1:
-        return escape(text)
-
-    end = start + len(word_form)
-    return f"{escape(text[:start])}<b>{escape(word_form)}</b>{escape(text[end:])}"

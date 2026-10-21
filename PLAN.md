@@ -50,6 +50,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **`/missing`** — words the dictionary doesn't have are kept per user; removed once found or described by AI.
 - [x] **AI fallback** — "🤖 Ask AI" on every dictionary card and on "not found" replies (with "⏭ Skip"); nothing is sent to the AI until tapped. `AGENT_FALLBACK=false` turns it off; `CARD_SOURCE=agent` uses the AI for everything.
 - [x] **UI details** — flashcard rating buttons as emoji + interval (fit on Telegram Desktop); "⏭ Skip" on flashcards (Easy for new words, Good otherwise).
+- [x] **Review answer layout** — the back of a review card (and the screen after a mistake) is no longer a dictionary entry: the side to recall comes first in a quote block, the stressed letter is underlined, forms fit on one 📚 line, examples follow with their translation. The add-word preview and /list keep the full dictionary view.
 
 ### Sources checked and rejected
 

@@ -1,7 +1,7 @@
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import add_word, missing, reminders, review, start, stats, words
+from language_learning_bot.bot.handlers import add_word, info, missing, reminders, review, start, stats, words
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
@@ -21,6 +21,7 @@ async def _on_startup(application: Application) -> None:
         BotCommand("missing", "Words the dictionary didn't have"),
         BotCommand("reminders", "Daily reminder and time zone"),
         BotCommand("settings", "Change languages"),
+        BotCommand("info", "What can this bot do?"),
     ])
 
 
@@ -45,6 +46,7 @@ def build_application() -> Application:
     application.bot_data[add_word.FALLBACK_KEY] = AgentSdkCardGenerator() if use_fallback else None
 
     application.add_handlers(start.handlers)
+    application.add_handlers(info.handlers)
     application.add_handlers(review.handlers)
     application.add_handlers(stats.handlers)
     application.add_handlers(words.handlers)

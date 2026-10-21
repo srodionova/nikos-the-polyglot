@@ -30,7 +30,8 @@ def _summary(user: User) -> str:
         "/stats — your progress\n"
         "/missing — words the dictionary didn't have\n"
         "/reminders — daily reminder and time zone\n"
-        "/settings — change languages"
+        "/settings — change languages\n"
+        "/info — what can this bot do?"
     )
 
 

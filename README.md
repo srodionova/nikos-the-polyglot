@@ -55,6 +55,7 @@ Pending database migrations are applied automatically on startup.
 | `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |
 | `/reminders` | Daily reminder time and your time zone |
 | `/settings` | Study and translation languages |
+| `/info` (or `/help`) | What can this bot do? Features and how reviews work |
 
 ## Development
 

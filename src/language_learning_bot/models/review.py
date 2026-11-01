@@ -1,5 +1,5 @@
 from datetime import datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING
 
 import fsrs
@@ -34,6 +34,14 @@ class QuizMode(StrEnum):
     TYPING = "typing"
     FORM = "form"  # practice only: type a grammar form of the word
     DICTATION = "dictation"  # practice only: type the word you hear
+
+
+class Confidence(IntEnum):
+    """How sure the learner felt before seeing a flashcard's answer."""
+
+    NO_IDEA = 1
+    MAYBE = 2
+    SURE = 3
 
 
 class ReviewCard(Base):
@@ -128,3 +136,6 @@ class ReviewLog(Base):
 
     # Milliseconds from showing the card to answering
     duration_ms: Mapped[int | None]
+
+    # Confidence value, for flashcards
+    confidence: Mapped[int | None]

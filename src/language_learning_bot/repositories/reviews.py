@@ -1,5 +1,6 @@
 from datetime import datetime
 
+import fsrs
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, selectinload
@@ -116,3 +117,31 @@ class ReviewRepository:
         ))
 
         await self.session.commit()
+
+    async def leeches(self, min_fail_days: int, limit: int) -> list[tuple[Word, int]]:
+        """(word, days it was failed on) for words failed on `min_fail_days` more days than when last helped."""
+
+        fail_days = func.count(func.distinct(func.date(ReviewLog.reviewed_at)))
+        result = await self.session.execute(
+            select(Word, fail_days)
+            .join(ReviewCard, ReviewCard.word_id == Word.id)
+            .join(ReviewLog, ReviewLog.review_card_id == ReviewCard.id)
+            .where(ReviewLog.rating == fsrs.Rating.Again.value)
+            .group_by(Word.id)
+            .having(fail_days >= Word.leech_fail_days + min_fail_days)
+            .order_by(Word.id.desc())
+            .limit(limit)
+        )
+
+        return [(word, days) for word, days in result.all()]
+
+    async def count_leeches(self, user_id: int, language: str) -> int:
+        result = await self.session.execute(
+            select(func.count(Word.id)).where(
+                Word.user_id == user_id,
+                Word.language == language,
+                Word.leech_fail_days > 0,
+            )
+        )
+
+        return result.scalar_one()

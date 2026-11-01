@@ -66,6 +66,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Examples for every word** — a background job gives each word without examples two sentences: from Tatoeba when a short translated sentence uses one of its forms (exact spelling, so homographs rarely slip in), otherwise written by the AI. Runs a minute after a word is saved, so the add preview doesn't show them yet.
 - [x] **Audio** — 🔊 Listen on answer cards sends the word and first example as a voice message (M4A from macOS `say`, kept in `data/audio`), deleted on moving on so it doesn't pile up under the session message. A button rather than sending it every time: Telegram doesn't autoplay, and most cards don't need it. /practice gets 🎧 Dictation, not part of Mixed since it needs sound.
 - [x] **Search in /list** — a 🔎 button next to the list, on top of `/list word`; inflected forms are found too.
+- [x] **Leech handling** — a word failed on 3 different days (not 3 times in its first session) gets reworked by a background job: a new memory hook, a very simple example and, if the learner has a look-alike, a 🩹 contrast line. After 3 more failed days it gets another go. /stats counts them.
 
 ### Sources checked and rejected
 
@@ -87,8 +88,7 @@ Proposed after the review-layout work; to be discussed before building. Recommen
 
 1. ~~**Audio**~~: done, see above.
 2. ~~**Form drills**~~: done, see above.
-3. **Leech handling**: a word failed ~4 times gets flagged and offered AI help: a memory hook, a simpler
-   example, or a contrast with the word it's confused with.
+3. ~~**Leech handling**~~: done, see above.
 4. **Write your own sentence** with a known word; the AI gives a short correction (generation effect).
 5. **Short stories**: a weekly 5–8 sentence A2/B1 story from the learner's own words.
 6. **Word families**: related/derived words on the card (γράφω → γράμμα, γραφείο, συγγραφέας), from

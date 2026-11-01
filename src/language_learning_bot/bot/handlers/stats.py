@@ -31,16 +31,18 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         repo = ReviewRepository(session)
         cards, queue = await load_queue(repo, user, language.code, now)
         reviews = await repo.reviews_since(user.id, language.code, now - timedelta(days=HISTORY_DAYS))
+        leeches = await repo.count_leeches(user.id, language.code)
 
     if not cards:
         await update.message.reply_text("📭 Your list is empty. Send me a word to add it.")
         return
 
     stats = compute_stats(cards, queue, reviews, now, user.tz)
-    await update.message.reply_text(render(stats, language.label), parse_mode=ParseMode.HTML)
+    html = render(stats, language.label, leeches)
+    await update.message.reply_text(html, parse_mode=ParseMode.HTML)
 
 
-def render(stats: Stats, language_label: str) -> str:
+def render(stats: Stats, language_label: str, leeches: int = 0) -> str:
     total = sum(stats.stages.values())
 
     lines = [
@@ -67,6 +69,9 @@ def render(stats: Stats, language_label: str) -> str:
     ]
     if stats.streak_days:
         lines.append(f"🔥 Streak: {stats.streak_days} {'day' if stats.streak_days == 1 else 'days'}")
+
+    if leeches:
+        lines.append(f"🩹 Tricky words with extra help: {leeches}")
 
     return "\n".join(lines)
 

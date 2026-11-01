@@ -16,6 +16,7 @@ from language_learning_bot.services.dictionary.sentences import SentenceIndex
 from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
 from language_learning_bot.services.examples import AgentExampleSource, ExampleFinder
+from language_learning_bot.services import leeches
 from language_learning_bot.services.memory_hooks import AgentHookSource, fill_next_batch
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,9 @@ def build_application() -> Application:
         application.job_queue.run_repeating(
             _fill_memory_hooks, interval=HOOK_INTERVAL_SECONDS, first=20, data=AgentHookSource(),
         )
+        application.job_queue.run_repeating(
+            _help_with_leeches, interval=HOOK_INTERVAL_SECONDS, first=60, data=leeches.AgentLeechSource(),
+        )
     application.job_queue.run_repeating(
         _fill_examples, interval=HOOK_INTERVAL_SECONDS, first=40, data=_example_finder(application, use_ai),
     )
@@ -134,6 +138,10 @@ def _example_finder(application: Application, use_ai: bool) -> ExampleFinder:
 
 async def _fill_examples(context: ContextTypes.DEFAULT_TYPE) -> None:
     await context.job.data.fill_next_batch()
+
+
+async def _help_with_leeches(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await leeches.fill_next_batch(context.job.data)
 
 
 async def _fill_memory_hooks(context: ContextTypes.DEFAULT_TYPE) -> None:

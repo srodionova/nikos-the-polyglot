@@ -23,6 +23,7 @@ class CardData(BaseModel):
     notes: str | None = None
     emoji: str | None = None
     memory_hook: str | None = None
+    leech_hint: str | None = None
 
     @classmethod
     def from_word(cls, word: Word) -> "CardData":

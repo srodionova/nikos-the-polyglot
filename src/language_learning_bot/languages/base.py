@@ -190,6 +190,9 @@ class LanguageProfile(ABC):
         if card.memory_hook:
             lines += ["", f"🧠 {escape(card.memory_hook, quote=False)}"]
 
+        if card.leech_hint:
+            lines += ["", f"🩹 {escape(card.leech_hint, quote=False)}"]
+
         for example in card.examples:
             lines += [
                 "",

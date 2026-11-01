@@ -98,6 +98,17 @@ class Word(Base):
         nullable=True,
     )
 
+    # A line telling a keeps-being-forgotten word from a look-alike (services/leeches.py)
+    leech_hint: Mapped[str | None] = mapped_column(
+        nullable=True,
+    )
+
+    # Days the word had been failed on when it last got help; 0: it never needed any
+    leech_fail_days: Mapped[int] = mapped_column(
+        default=0,
+        server_default="0",
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime,
         default=utcnow,

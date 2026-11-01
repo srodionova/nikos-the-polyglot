@@ -97,7 +97,7 @@ async def test_list_newest_first_with_stage_icons(sessionmaker, context):
     assert text.index("ο δρόμος") < text.index("γράφω")
     assert "1. 🆕 <b>ο δρόμος</b> — road" in text
     assert "2. 🆕 <b>γράφω</b> — to write" in text
-    assert labels(call) == ["1", "2"]
+    assert labels(call) == ["1", "2", "🔎 Search"]
 
 
 async def test_pagination(sessionmaker, context):
@@ -106,11 +106,11 @@ async def test_pagination(sessionmaker, context):
 
     call = await send_list(context)
     assert "page 1/3" in call.args[0]
-    assert labels(call)[-1] == "Next ▶"
+    assert labels(call)[-2:] == ["Next ▶", "🔎 Search"]
 
     call = await tap(context, kb.PAGE, arg=2)
     assert "page 3/3" in call.args[0]
-    assert labels(call) == ["1", "2", "3", "◀ Previous"]
+    assert labels(call) == ["1", "2", "3", "◀ Previous", "🔎 Search"]
 
 
 async def test_search_ignores_accents_and_matches_translations(sessionmaker, context):
@@ -204,3 +204,86 @@ async def test_review_survives_word_deleted_mid_card(sessionmaker, context):
     text = query.callback_query.edit_message_text.await_args.args[0]
     assert "That word was deleted" in text
     assert "<b>τρώω</b>" in text
+
+
+async def type_search(context, text: str) -> tuple[MagicMock, bool]:
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.effective_chat.id = TELEGRAM_ID
+    update.message.text = text
+    update.message.reply_text = AsyncMock()
+    try:
+        await words.on_text(update, context)
+    except ApplicationHandlerStop:
+        return update.message.reply_text.await_args, True
+    return update.message.reply_text.await_args, False
+
+
+def button_labels(markup) -> list[str]:
+    return [button.text for row in markup.inline_keyboard for button in row]
+
+
+async def test_search_button_then_show_all(sessionmaker, context):
+    await add_word(sessionmaker, "γράφω", "to write", forms={"present": "γράφω", "aorist": "έγραψα"})
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    listing = await send_list(context)
+    assert "🔎 Search" in button_labels(listing.kwargs["reply_markup"])
+
+    await tap(context, kb.SEARCH)
+    results, consumed = await type_search(context, "εγραψα")  # an inflected form, without its accent
+
+    assert consumed
+    assert "1 found" in results.args[0]
+    assert "γράφω" in results.args[0]
+    assert "τρώω" not in results.args[0]
+    assert "✖️ Show all" in button_labels(results.kwargs["reply_markup"])
+
+    call = await tap(context, kb.SHOW_ALL)
+
+    assert "(2)" in call.args[0]
+
+
+async def test_finds_adjective_forms(sessionmaker, context):
+    await add_word(
+        sessionmaker, "καλός", "good", pos=PartOfSpeech.ADJECTIVE,
+        forms={"feminine": {"nom_sg": "καλή"}, "neuter": {"nom_sg": "καλό"}},
+    )
+
+    await tap(context, kb.SEARCH)
+    results, _ = await type_search(context, "καλή")
+
+    assert "1 found" in results.args[0]
+
+
+async def test_nothing_found_offers_the_way_back(sessionmaker, context):
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    await tap(context, kb.SEARCH)
+    results, _ = await type_search(context, "θάλασσα")
+
+    assert "Nothing found" in results.args[0]
+    assert button_labels(results.kwargs["reply_markup"]) == ["🔎 New search", "✖️ Show all"]
+
+
+async def test_text_is_only_a_search_right_after_the_button(sessionmaker, context):
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    _, consumed = await type_search(context, "new word")
+    assert not consumed
+
+    await tap(context, kb.SEARCH)
+    await tap(context, kb.BACK_TO_LIST)
+    _, consumed = await type_search(context, "new word")
+    assert not consumed
+
+
+async def test_a_quiz_answer_is_not_taken_for_a_search(sessionmaker, context):
+    await add_word(sessionmaker, "τρώω", "to eat")
+
+    await tap(context, kb.SEARCH)
+    context.user_data[review.SESSION_KEY] = review.ReviewSession()
+    _, consumed = await type_search(context, "τρώω")
+
+    assert not consumed
+    assert words.SEARCHING_KEY not in context.user_data

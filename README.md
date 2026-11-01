@@ -59,7 +59,7 @@ Pending database migrations are applied automatically on startup.
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
 | `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…) and 🎧 Dictation; doesn't change the schedule |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
-| `/list [search]` | Browse, search, edit and delete your words |
+| `/list [search]` | Browse, search (🔎 button, any form or translation), edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |
 | `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |
 | `/reminders` | Daily reminder time and your time zone |

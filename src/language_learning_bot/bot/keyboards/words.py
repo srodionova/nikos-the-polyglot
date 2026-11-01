@@ -12,6 +12,8 @@ DELETE = "d"        # ask for confirmation
 CONFIRM_DELETE = "x"
 BACK_TO_WORD = "w"  # cancel edit / delete
 BACK_TO_LIST = "b"
+SEARCH = "s"        # ask for a word to find
+SHOW_ALL = "a"      # leave the search results
 
 
 def callback(action: str, word_id: int | None = None, arg: str | int | None = None) -> str:
@@ -32,7 +34,16 @@ def parse_callback(data: str) -> tuple[str, int | None, str | None]:
     return action, word_id, rest[1] if len(rest) > 1 else None
 
 
-def list_keyboard(word_ids: list[int], page: int, pages: int) -> InlineKeyboardMarkup:
+def _search_row(searching: bool) -> list[InlineKeyboardButton]:
+    if searching:
+        return [
+            InlineKeyboardButton("🔎 New search", callback_data=callback(SEARCH)),
+            InlineKeyboardButton("✖️ Show all", callback_data=callback(SHOW_ALL)),
+        ]
+    return [InlineKeyboardButton("🔎 Search", callback_data=callback(SEARCH))]
+
+
+def list_keyboard(word_ids: list[int], page: int, pages: int, searching: bool = False) -> InlineKeyboardMarkup:
     buttons = [
         InlineKeyboardButton(str(number), callback_data=callback(OPEN, word_id))
         for number, word_id in enumerate(word_ids, start=1)
@@ -47,7 +58,16 @@ def list_keyboard(word_ids: list[int], page: int, pages: int) -> InlineKeyboardM
     if navigation:
         rows.append(navigation)
 
+    rows.append(_search_row(searching))
     return InlineKeyboardMarkup(rows)
+
+
+def no_results_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([_search_row(searching=True)])
+
+
+def cancel_search_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Back to list", callback_data=callback(BACK_TO_LIST))]])
 
 
 def word_keyboard(word_id: int) -> InlineKeyboardMarkup:

@@ -5,7 +5,7 @@
 
 It also downloads the language's WikDict English dictionary (data/translations-el.sqlite3),
 used as is, so words can be added by their English translation, and builds example sentences
-from Tatoeba (data/sentences-el.sqlite3).
+from Tatoeba (data/sentences-el.sqlite3) and a list of words per level (data/levels-el.tsv).
 """
 
 import argparse
@@ -19,9 +19,15 @@ from pathlib import Path
 from language_learning_bot.config import settings
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
+from language_learning_bot.services.dictionary.levels import (
+    from_frequency,
+    read_greek_kelly,
+    read_kelly,
+    write_levels,
+)
 from language_learning_bot.services.dictionary.normalize import normalize
 from language_learning_bot.services.dictionary.sentences import build_sentences
-from language_learning_bot.services.dictionary.store import SCHEMA
+from language_learning_bot.services.dictionary.store import SCHEMA, DictionaryStore
 
 TATOEBA_URL = "https://downloads.tatoeba.org/exports/per_language"
 
@@ -50,6 +56,10 @@ def sentences_path(language_code: str) -> Path:
     return Path(settings.dictionary_dir) / f"sentences-{language_code}.sqlite3"
 
 
+def levels_path(language_code: str) -> Path:
+    return Path(settings.dictionary_dir) / f"levels-{language_code}.tsv"
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("language", choices=sorted(STUDY_LANGUAGES))
@@ -67,6 +77,25 @@ def main(argv: list[str] | None = None) -> None:
         _fetch(language.translations_url, translations_path(language.code), args.refresh)
 
     import_sentences(language, args.refresh)
+    import_levels(language, args.refresh)
+
+
+def import_levels(language: LanguageProfile, refresh: bool = False) -> None:
+    directory = Path(settings.dictionary_dir)
+    store = DictionaryStore(dictionary_path(language.code), language.sound_key)
+    if language.kelly_file is not None and (directory / language.kelly_file).exists():
+        words = read_greek_kelly(directory / language.kelly_file, store)
+    elif language.kelly_url is not None:
+        words = read_kelly(_fetch(language.kelly_url, directory / f"kelly-{language.code}.xls", refresh))
+    elif language.frequency_url is not None:
+        source = _fetch(language.frequency_url, directory / f"frequency-{language.code}.txt", refresh)
+        words = from_frequency(source, store)
+    else:
+        return
+
+    output = levels_path(language.code)
+    write_levels(words, output)
+    print(f"Built {output}: {len(words)} words")
 
 
 def import_sentences(language: LanguageProfile, refresh: bool = False) -> None:

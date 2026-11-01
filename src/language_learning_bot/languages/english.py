@@ -89,6 +89,7 @@ class English(LanguageProfile):
     # Russian -> English, for words typed in Russian
     translations_url = "https://download.wikdict.com/dictionaries/sqlite/2/ru-en.sqlite3"
     tatoeba_codes = ("eng", "rus")
+    kelly_url = "https://ssharoff.github.io/kelly/en_m3.xls"
     voice = "Daniel"
     form_example = ("went", "go")
     translation_example = ("собака", "dog")

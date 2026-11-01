@@ -4,14 +4,31 @@ from telegram import BotCommand, Update
 from telegram.error import TelegramError
 from telegram.ext import Application, ContextTypes
 
-from language_learning_bot.bot.handlers import add_word, bundle, info, missing, reminders, review, start, stats, words
+from language_learning_bot.bot.handlers import (
+    add_word,
+    bundle,
+    info,
+    missing,
+    reminders,
+    review,
+    start,
+    stats,
+    suggest,
+    words,
+)
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.services.bundles import AgentBundleSource
 from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
-from language_learning_bot.services.dictionary.importer import dictionary_path, sentences_path, translations_path
+from language_learning_bot.services.dictionary.importer import (
+    dictionary_path,
+    levels_path,
+    sentences_path,
+    translations_path,
+)
+from language_learning_bot.services.dictionary.levels import LevelList
 from language_learning_bot.services.dictionary.sentences import SentenceIndex
 from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
@@ -29,6 +46,7 @@ async def _on_startup(application: Application) -> None:
         BotCommand("review", "Review words that are due"),
         BotCommand("practice", "Quiz yourself in a mode you pick"),
         BotCommand("bundle", "Add words for a topic, e.g. /bundle top 50 slang words"),
+        BotCommand("suggest", "Words for your level"),
         BotCommand("list", "Browse, search and edit your words"),
         BotCommand("stats", "Your progress"),
         BotCommand("missing", "Words the dictionary didn't have"),
@@ -61,9 +79,17 @@ def build_application() -> Application:
     use_ai = settings.card_source == "agent" or settings.agent_fallback
     application.bot_data[bundle.SOURCE_KEY] = AgentBundleSource() if use_ai else None
 
+    # Optional: without them /suggest says how to build them
+    application.bot_data[suggest.LEVELS_KEY] = {
+        code: LevelList(levels_path(code))
+        for code in STUDY_LANGUAGES
+        if levels_path(code).exists()
+    }
+
     application.add_handlers(start.handlers)
     application.add_handlers(info.handlers)
     application.add_handlers(bundle.handlers)
+    application.add_handlers(suggest.handlers)
     application.add_handlers(review.handlers)
     application.add_handlers(stats.handlers)
     application.add_handlers(words.handlers)

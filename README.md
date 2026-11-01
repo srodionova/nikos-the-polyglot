@@ -59,6 +59,7 @@ Pending database migrations are applied automatically on startup.
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
 | `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…) and 🎧 Dictation; doesn't change the schedule |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
+| `/suggest` | Words for a CEFR level you pick (A1–C2), previewed like a bundle |
 | `/list [search]` | Browse, search (🔎 button, any form or translation), edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |
 | `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |
@@ -106,3 +107,7 @@ dictionary is built. English cards combine Russian Wiktionary (Russian meanings 
 with English Wiktionary (forms, pronunciation, more examples). Words typed as a translation are looked up in
 [WikDict](https://www.wikdict.com/)'s English–Greek and Russian–English dictionaries (CC BY-SA, built from
 Wiktionary's translation tables). Example sentences come from [Tatoeba](https://tatoeba.org/) (CC BY 2.0 FR).
+Levels come from the [KELLY project](https://ssharoff.github.io/kelly/)'s lists. The Greek one (CC BY-NC-SA) has no
+direct download: get it from [CLARIN:EL](https://inventory.clarin.gr/lcr/741) and put it in `data/KELLY_EL.xlsx`.
+Without it, Greek levels are estimated from the [FrequencyWords](https://github.com/hermitdave/FrequencyWords)
+subtitle list (CC BY-SA 4.0).

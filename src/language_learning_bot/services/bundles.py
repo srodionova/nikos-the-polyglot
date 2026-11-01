@@ -80,7 +80,7 @@ def build_bundle(response: BundleResponse, store: DictionaryStore | None) -> Bun
     for item in response.words:
         part_of_speech = PartOfSpeech(item.part_of_speech)
         examples = [item.example] if item.example else []
-        entry = _dictionary_card(store, item.word, part_of_speech) if store else None
+        entry = dictionary_card(store, item.word, part_of_speech) if store else None
 
         if entry is not None:
             # The dictionary's own examples may show another meaning ("a cool, dry place" for slang "cool")
@@ -98,7 +98,7 @@ def build_bundle(response: BundleResponse, store: DictionaryStore | None) -> Bun
     return Bundle(response.title, cards)
 
 
-def _dictionary_card(store: DictionaryStore, word: str, part_of_speech: PartOfSpeech) -> CardData | None:
+def dictionary_card(store: DictionaryStore, word: str, part_of_speech: PartOfSpeech) -> CardData | None:
     """The dictionary entry for exactly this word (accents included), same part of speech preferred."""
     entries = [match.card for match in store.lookup(word, limit=10) if match.is_lemma and match.form == word]
     same_pos = [card for card in entries if card.part_of_speech == part_of_speech]

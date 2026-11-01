@@ -68,6 +68,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Search in /list** — a 🔎 button next to the list, on top of `/list word`; inflected forms are found too.
 - [x] **Leech handling** — a word failed on 3 different days (not 3 times in its first session) gets reworked by a background job: a new memory hook, a very simple example and, if the learner has a look-alike, a 🩹 contrast line. After 3 more failed days it gets another go. /stats counts them.
 - [x] **Confidence check** — flashcards swap "Show answer" for 😎 Sure / 🤔 Maybe / 🤷 No idea, which also reveal the answer, so it adds no extra tap. Logged per answer; a confident mistake gets a note, and /stats shows how often "sure" was right. Doesn't affect scheduling.
+- [x] **/suggest** — pick a CEFR level, get 15 words you don't have, previewed like a bundle. Both languages use KELLY lists. The Greek one has no direct download (CLARIN:EL), so it's a file in `data/`; without it, Greek levels are estimated from a subtitle frequency list counted per dictionary word and cut into KELLY-sized levels.
 
 ### Sources checked and rejected
 
@@ -78,7 +79,6 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 
 - Words Wiktionary only lists as "variant of …" (μιλώ → μιλάω): reuse the main verb's forms.
 - Russian translations: Russian Wiktionary (~13k Greek senses) or the AI.
-- KELLY frequency/CEFR list (CC BY-NC-SA) for "suggest words for my level".
 - `describe-missing` command or /missing button: describe all missing words with the AI in one go.
 - Smaller: custom reminder time; shorter flashcard front buttons if truncated; rename "Ask Claude to change…" to "Ask AI to change…"; noun fields (genitive, plural) in the Edit menu.
 
@@ -95,5 +95,4 @@ Proposed after the review-layout work; to be discussed before building. Recommen
 6. **Word families**: related/derived words on the card (γράφω → γράμμα, γραφείο, συγγραφέας), from
    Wiktionary's "related terms" in the offline dictionary.
 7. **Confusable pairs**: quiz look-alikes side by side (πίνω / πεινάω, παίρνω / πέρνω).
-8. Smaller: pictures for concrete nouns; level/frequency-based word suggestions (see KELLY above);
-   a confidence check before the answer is shown.
+8. Smaller: pictures for concrete nouns.

@@ -72,6 +72,11 @@ class LanguageProfile(ABC):
     translations_url: str | None = None
     # Tatoeba language codes: (studied language, translations), for example sentences
     tatoeba_codes: tuple[str, str] | None = None
+    # Where /suggest's words come from: a KELLY file in the data directory, a KELLY .xls online,
+    # or a "word count" frequency list; the first one that's there is used
+    kelly_file: str | None = None
+    kelly_url: str | None = None
+    frequency_url: str | None = None
     # macOS voice for `say`; None: no audio
     voice: str | None = None
 

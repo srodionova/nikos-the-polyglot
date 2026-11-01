@@ -89,7 +89,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     new_cards = await _new_cards(user, bundle.cards)
-    await _show_preview(status, context, language, bundle, new_cards)
+    await show_preview(status, context, language, bundle, new_cards)
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -118,7 +118,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     )
 
 
-async def _show_preview(
+async def show_preview(
     status: Message,
     context: ContextTypes.DEFAULT_TYPE,
     language: LanguageProfile,

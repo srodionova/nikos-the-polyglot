@@ -60,6 +60,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
   example for the topic's meaning), the offline dictionary adds forms/IPA. Preview, then "Add N new" (words
   already saved are marked ✓ and skipped); the daily new-card limit spreads them over days.
 - [x] **Shorter review sessions** — a /review session stops after 50 answers (`REVIEW_SESSION_SIZE`); if more words are due, the summary offers "▶️ Next N" for another batch.
+- [x] **No 💡 notes on review answers** — they were mostly "form of word" remarks nobody reads while reviewing. Notes stay in the add-word preview and /list.
 
 ### Sources checked and rejected
 

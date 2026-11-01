@@ -138,8 +138,9 @@ def test_render_and_answer():
     assert html.startswith("<b>go</b> /ɡəʊ/ · <i>verb</i>\nидти")
     assert "went <i>(past)</i> · gone <i>(past participle)</i>" in html
 
-    answer = english.render_answer(card, recall=True, native=RUSSIAN)
+    answer = english.render_answer(card.model_copy(update={"notes": "went — past of go"}), recall=True, native=RUSSIAN)
     assert "👉 🇬🇧 <b>go</b> /ɡəʊ/" in answer
+    assert "past of go" not in answer  # notes are for the dictionary view
 
 
 def test_typed_answer_may_start_with_to_or_an_article():

@@ -154,6 +154,7 @@ class LanguageProfile(ABC):
 
         Unlike render() (a dictionary entry), it leads with the side the learner had to
         recall, bold on a line of its own, and marks the stressed letter for spelling.
+        Notes stay in the dictionary view: here they only compete with the word.
         (Not a quote block: Telegram draws those in a smaller font, so the answer got skipped.)
         """
         word = f"<b>{mark_stress(self.headword(card))}</b>"
@@ -179,9 +180,6 @@ class LanguageProfile(ABC):
             ]
             if example.translation:
                 lines.append(f"      ↳ {escape(example.translation, quote=False)}")
-
-        if card.notes:
-            lines += ["", f"💡 {escape(card.notes, quote=False)}"]
 
         return "\n".join(lines)
 

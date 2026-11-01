@@ -33,6 +33,7 @@ class QuizMode(StrEnum):
     FILL_GAP = "fill_gap"
     TYPING = "typing"
     FORM = "form"  # practice only: type a grammar form of the word
+    DICTATION = "dictation"  # practice only: type the word you hear
 
 
 class ReviewCard(Base):

@@ -18,6 +18,7 @@ class PracticeMode(StrEnum):
     FILL_GAP = "gap"
     TYPING = "typing"
     FORMS = "forms"
+    DICTATION = "dictation"
 
 
 class NotEnoughWords(Exception):
@@ -35,7 +36,7 @@ def plan_round(
 ) -> list[tuple[ReviewCard, QuizMode]]:
     """Up to `size` (card, quiz mode) pairs, one per word, in random order.
 
-    Fill the gap, typing and forms ask for the target-language word, so they use recall cards;
+    Fill the gap, typing, forms and dictation ask for the target-language word, so they use recall cards;
     multiple choice picks a random direction. Raises NotEnoughWords.
     """
     words: dict[int, Word] = {card.word_id: card.word for card in cards}
@@ -44,7 +45,10 @@ def plan_round(
     items = []
     for word in words.values():
         modes = _possible_modes(word, language, enough_for_choice)
-        if mode is not PracticeMode.MIXED:
+        if mode is PracticeMode.MIXED:
+            # Dictation needs headphones or a quiet room, so it's only asked for by name
+            modes = [m for m in modes if m != QuizMode.DICTATION]
+        else:
             modes = [m for m in modes if m == _QUIZ_MODES[mode]]
         if not modes:
             continue
@@ -68,6 +72,7 @@ _QUIZ_MODES = {
     PracticeMode.FILL_GAP: QuizMode.FILL_GAP,
     PracticeMode.TYPING: QuizMode.TYPING,
     PracticeMode.FORMS: QuizMode.FORM,
+    PracticeMode.DICTATION: QuizMode.DICTATION,
 }
 
 _NOT_ENOUGH = {
@@ -76,11 +81,12 @@ _NOT_ENOUGH = {
     PracticeMode.FILL_GAP: "None of your words has an example sentence to fill in yet.",
     PracticeMode.TYPING: "Add a few words first: send me any word to add it.",
     PracticeMode.FORMS: "None of your words has forms to practise yet.",
+    PracticeMode.DICTATION: "Add a few words first: send me any word to add it.",
 }
 
 
 def _possible_modes(word: Word, language: LanguageProfile, enough_for_choice: bool) -> list[QuizMode]:
-    modes = [QuizMode.TYPING]
+    modes = [QuizMode.TYPING, QuizMode.DICTATION]
     if enough_for_choice:
         modes.append(QuizMode.MULTIPLE_CHOICE)
     card = CardData.from_word(word)

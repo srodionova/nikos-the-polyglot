@@ -116,7 +116,7 @@ async def test_menu(sessionmaker, context):
 
     keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
     labels = [b.text for row in keyboard.inline_keyboard for b in row]
-    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms"]
+    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms", "🎧 Dictation"]
 
 
 async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):
@@ -247,6 +247,54 @@ async def test_no_forms_to_drill(sessionmaker, context):
     query = await start_practice(context, PracticeMode.FORMS)
 
     assert "forms to practise" in query.answer.await_args.args[0]
+
+
+def test_mixed_never_picks_dictation():
+    words = [make_word(f"word{n}") for n in range(8)]
+
+    items = plan_round(cards_of(*words), PracticeMode.MIXED, GREEK, random.Random(1))
+
+    assert QuizMode.DICTATION not in {mode for _, mode in items}
+
+
+@pytest.fixture
+def fake_speech(monkeypatch, tmp_path):
+    spoken = []
+
+    async def speech(text, language):
+        spoken.append(text)
+        return tmp_path / "speech.m4a"
+
+    monkeypatch.setattr(review.audio, "speech", speech)
+    monkeypatch.setattr(review.audio, "available", lambda language: True)
+    return spoken
+
+
+async def test_dictation_sends_the_word_and_clears_it_after_the_answer(sessionmaker, context, fake_speech):
+    await add_words(sessionmaker, "γράφω")
+    context.bot.send_voice.return_value = MagicMock(message_id=55)
+
+    query = await start_practice(context, PracticeMode.DICTATION)
+
+    assert "Type the word you hear" in screen(query)
+    assert "γράφω" not in screen(query)  # the answer stays hidden
+    assert fake_speech == ["γράφω"]
+
+    reply, _ = await type_answer(context, "γράφω")
+
+    assert "✅ Correct" in reply
+    assert context.bot.delete_message.await_args.args[1] == 55
+    assert fake_speech == ["γράφω"]  # nothing spoken after the round ended
+
+
+async def test_dictation_without_audio(sessionmaker, context, monkeypatch):
+    await add_words(sessionmaker, "γράφω")
+    monkeypatch.setattr(review.audio, "available", lambda language: False)
+
+    query = await start_practice(context, PracticeMode.DICTATION)
+
+    assert "needs audio" in query.answer.await_args.args[0]
+    assert review.SESSION_KEY not in context.user_data
 
 
 async def test_stop_practice(sessionmaker, context):

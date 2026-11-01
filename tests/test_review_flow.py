@@ -262,6 +262,47 @@ async def test_session_that_ends_exactly_at_the_limit_offers_nothing_more(sessio
     assert buttons(query) == []
 
 
+async def test_listen_sends_word_and_example_then_clears_on_rating(sessionmaker, context, monkeypatch, tmp_path):
+    spoken = []
+
+    async def speech(text, language):
+        spoken.append(text)
+        return tmp_path / "speech.m4a"
+
+    monkeypatch.setattr(review.audio, "speech", speech)
+    monkeypatch.setattr(review.audio, "available", lambda language: True)
+    context.bot.send_voice.return_value = MagicMock(message_id=77)
+    await add_words(sessionmaker, "γράφω", examples=[GRAFO_EXAMPLE])
+
+    await start_review(context)
+    card_id = challenge(context).card_id
+    query = await tap(context, kb.SHOW, card_id)
+    assert "🔊 Listen" in buttons(query)
+
+    query = await tap(context, kb.LISTEN, card_id)
+
+    assert spoken == ["γράφω. Χθες έγραψα ένα γράμμα."]
+    query.edit_message_text.assert_not_awaited()  # the answer stays on screen
+    context.bot.delete_message.assert_not_awaited()
+
+    await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+
+    assert context.bot.delete_message.await_args.args[1] == 77
+
+
+async def test_listen_says_so_when_the_audio_fails(sessionmaker, context, monkeypatch):
+    async def speech(text, language):
+        raise review.audio.AudioError("no voice")
+
+    monkeypatch.setattr(review.audio, "speech", speech)
+    await add_words(sessionmaker, "γράφω")
+
+    await start_review(context)
+    await tap(context, kb.LISTEN, challenge(context).card_id)
+
+    assert "Couldn't make the audio" in context.bot.send_message.await_args.args[1]
+
+
 async def test_stale_button_is_rejected(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)

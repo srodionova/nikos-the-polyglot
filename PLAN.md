@@ -64,6 +64,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **A card that sticks** — the review answer shows an emoji beside the answer and a 🧠 one-line association, then the examples, with forms last so the sentences get read. A background job writes the hooks (20 words a minute, newest first), for old words too, so reviews never wait for the AI and every way of adding a word is covered.
 - [x] **Form drills** — /practice gets 🧩 Forms: "γράφω → Past?", "δρόμος → Article?", typed and graded with the usual forgiveness. Regular English forms (worked, dogs) are skipped. Mixed rounds include them too. Practice only: forms have no spaced-repetition schedule of their own.
 - [x] **Examples for every word** — a background job gives each word without examples two sentences: from Tatoeba when a short translated sentence uses one of its forms (exact spelling, so homographs rarely slip in), otherwise written by the AI. Runs a minute after a word is saved, so the add preview doesn't show them yet.
+- [x] **Audio** — 🔊 Listen on answer cards sends the word and first example as a voice message (M4A from macOS `say`, kept in `data/audio`), deleted on moving on so it doesn't pile up under the session message. A button rather than sending it every time: Telegram doesn't autoplay, and most cards don't need it. /practice gets 🎧 Dictation, not part of Mixed since it needs sound.
 
 ### Sources checked and rejected
 
@@ -83,8 +84,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 Proposed after the review-layout work; to be discussed before building. Recommended order: 1–3 first
 (they build on data the bot already has and work offline), then 4–5 (use the AI fallback).
 
-1. **Audio**: a voice message with the word and example on answer cards, plus a dictation mode (hear it,
-   type it). Links sound to spelling (ι/η/υ/ει/οι sound alike). Free and offline via macOS `say -v Melina`.
+1. ~~**Audio**~~: done, see above.
 2. ~~**Form drills**~~: done, see above.
 3. **Leech handling**: a word failed ~4 times gets flagged and offered AI help: a memory hook, a simpler
    example, or a contrast with the word it's confused with.

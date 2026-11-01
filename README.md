@@ -3,6 +3,8 @@
 Telegram bot for memorizing foreign-language words with flashcards and spaced repetition:
 Greek (translations in English) and English (translations in Russian). See [PLAN.md](PLAN.md) for the roadmap.
 
+Audio (🔊 Listen, 🎧 Dictation) uses the macOS `say` voices Melina and Daniel; elsewhere it's left out.
+
 ## Setup
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
@@ -55,7 +57,7 @@ Pending database migrations are applied automatically on startup.
 |---|---|
 | *(any word)* | Look up a word in any form and add it to your list; accents are optional and typos are tolerated (closest match) |
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
-| `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…); doesn't change the schedule |
+| `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…) and 🎧 Dictation; doesn't change the schedule |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
 | `/list [search]` | Browse, search, edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |

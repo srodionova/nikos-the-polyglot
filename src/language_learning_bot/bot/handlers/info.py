@@ -46,7 +46,9 @@ def info_text(language: LanguageProfile, ask_ai: bool) -> str:
         f"A session stops after {settings.review_session_size} words; if more are waiting, tap ▶️ Next for another batch.",
         "",
         "🏋️ <b>Practice</b> · /practice",
-        "Quiz yourself on random words in any mode, or drill 🧩 Forms (past, plural, article…). It doesn't change your schedule.",
+        "Quiz yourself on random words in any mode, drill 🧩 Forms (past, plural, article…) or try 🎧 Dictation. "
+        "It doesn't change your schedule.",
+        "🔊 <b>Listen</b> on an answer plays the word and its example.",
         "",
         "🗂 <b>Your words</b>",
         "/list — browse, search, edit and delete",

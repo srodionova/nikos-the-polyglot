@@ -8,6 +8,7 @@ Button answers edit the session message in place; a typed answer gets the next c
 new message.
 """
 
+import logging
 import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -38,6 +39,7 @@ from language_learning_bot.models.user import User
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services import audio
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review import scheduler
 from language_learning_bot.services.review.grading import Verdict, grade
@@ -50,11 +52,13 @@ from language_learning_bot.services.review.modes import (
 from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
 from language_learning_bot.services.review.due import load_queue
 
+logger = logging.getLogger(__name__)
+
 SESSION_KEY = "review_session"  # in user_data
 
 EMPTY_LIST = "📭 Your list is empty. Send me a word to add it."
 
-TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM}
+TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM, QuizMode.DICTATION}
 
 _random = random.Random()
 
@@ -98,6 +102,8 @@ class ReviewSession:
     # The message showing the session; its buttons are removed when a typed answer moves on
     chat_id: int | None = None
     message_id: int | None = None
+    # The voice message for the current card; deleted on moving on, since the session message stays above it
+    voice_message_id: int | None = None
 
 
 async def review_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -151,6 +157,10 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         await query.answer(f"🤷 {error.message}", show_alert=True)
         return
 
+    if mode is PracticeMode.DICTATION and not audio.available(language):
+        await query.answer("🤷 Dictation needs audio, which isn't available here.", show_alert=True)
+        return
+
     await query.answer()
 
     await _end_previous_session(context)
@@ -170,6 +180,7 @@ async def _end_previous_session(context: ContextTypes.DEFAULT_TYPE) -> None:
     old_session: ReviewSession | None = context.user_data.pop(SESSION_KEY, None)
     if old_session is not None:
         await _remove_keyboard(context, old_session)
+        await _clear_voice(context, old_session)
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -180,6 +191,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if action == kb.STOP:
         await query.answer()
         context.user_data.pop(SESSION_KEY, None)
+        if review_session is not None:
+            await _clear_voice(context, review_session)
         await query.edit_message_text(_summary(review_session, None, stopped=True), parse_mode=ParseMode.HTML)
         return
 
@@ -209,6 +222,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         html, keyboard = await _next_screen(context, user, "<i>🗑 That word was deleted.</i>")
         await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
+
+    if action == kb.LISTEN:
+        await _listen(context, user, review_session, card_id)
+        return
+
+    await _clear_voice(context, review_session)
 
     match action:
         case kb.SHOW:
@@ -270,6 +289,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     result = grade(answer, challenge.expected, language, lemma=challenge.lemma)
 
     await _remove_keyboard(context, review_session)
+    await _clear_voice(context, review_session)
 
     if not await _card_exists(user, challenge.card_id):
         review_session.challenge = None
@@ -292,11 +312,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 # Buttons that are valid while a question is on screen, per mode
 QUESTION_ACTIONS = {
-    QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE},
+    QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE, kb.LISTEN},
     QuizMode.MULTIPLE_CHOICE: {kb.CHOOSE, kb.DONT_KNOW},
     QuizMode.FILL_GAP: {kb.DONT_KNOW},
     QuizMode.TYPING: {kb.DONT_KNOW},
     QuizMode.FORM: {kb.DONT_KNOW},
+    QuizMode.DICTATION: {kb.DONT_KNOW},
 }
 
 
@@ -304,8 +325,8 @@ def _accepts(challenge: Challenge, action: str) -> bool:
     if challenge.phase is Phase.QUESTION:
         return action in QUESTION_ACTIONS[challenge.mode]
     if challenge.phase is Phase.MISTAKE_PENDING:
-        return action in {kb.NEXT, kb.I_WAS_RIGHT}
-    return action == kb.NEXT
+        return action in {kb.NEXT, kb.I_WAS_RIGHT, kb.LISTEN}
+    return action in {kb.NEXT, kb.LISTEN}
 
 
 def _result_line(label: str, interval: timedelta | None) -> str:
@@ -381,7 +402,11 @@ async def _next_screen(
         return EMPTY_LIST, None
 
     if review_session.practice is not None:
-        return _next_practice_screen(context, user, language, cards, now, result_line)
+        html, keyboard = _next_practice_screen(context, user, language, cards, now, result_line)
+        # The round may just have ended, leaving the last challenge behind
+        if SESSION_KEY in context.user_data and review_session.challenge.mode == QuizMode.DICTATION:
+            await _send_voice(context, review_session, review_session.challenge.expected, language)
+        return html, keyboard
 
     if not queue.cards:
         context.user_data.pop(SESSION_KEY, None)
@@ -444,9 +469,12 @@ def _next_practice_screen(
 
     number = practice.total - len(practice.items)
     lines = [result_line, ""] if result_line else []
-    label = "🧩 Forms" if challenge.mode == QuizMode.FORM else _direction_label(user, card)
+    label = PRACTICE_LABELS.get(challenge.mode) or _direction_label(user, card)
     lines += [label, "", question, "", f"<i>🏋️ Practice · {number} / {practice.total}</i>"]
     return "\n".join(lines), keyboard
+
+
+PRACTICE_LABELS = {QuizMode.FORM: "🧩 Forms", QuizMode.DICTATION: "🎧 Dictation"}
 
 
 def _question(
@@ -518,6 +546,10 @@ def _question(
             )
             return question, kb.typing_keyboard(card.id), challenge
 
+        case QuizMode.DICTATION:
+            challenge.expected = data.lemma
+            return "🎧 Type the word you hear.", kb.typing_keyboard(card.id), challenge
+
         case QuizMode.TYPING:
             challenge.expected = language.headword(data)
             hint = " (article optional)" if language.split_article(challenge.expected)[0] else ""
@@ -568,7 +600,8 @@ async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, Inlin
         f"<i>{kb.RATING_LEGEND}</i>",
     ])
 
-    return html, kb.rating_keyboard(card.id, scheduler.preview(card, utcnow()))
+    listen = audio.available(STUDY_LANGUAGES[user.study_language])
+    return html, kb.rating_keyboard(card.id, scheduler.preview(card, utcnow()), listen=listen)
 
 
 async def _mistake_screen(
@@ -593,6 +626,7 @@ async def _mistake_screen(
     keyboard = kb.after_mistake_keyboard(
         challenge.card_id,
         can_override=challenge.phase is Phase.MISTAKE_PENDING,
+        listen=audio.available(STUDY_LANGUAGES[user.study_language]),
     )
     return "\n".join(lines), keyboard
 
@@ -677,6 +711,58 @@ async def _send(
     sent = await message.reply_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
     review_session.chat_id = sent.chat_id
     review_session.message_id = sent.message_id
+
+
+async def _listen(
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    review_session: ReviewSession,
+    card_id: int,
+) -> None:
+    """The word, then its first example, as a voice message below the card."""
+
+    language = STUDY_LANGUAGES[user.study_language]
+    async with SessionLocal() as session:
+        card = await ReviewRepository(session).get(card_id, user.id)
+
+    data = CardData.from_word(card.word)
+    text = language.headword(data)
+    if data.examples:
+        text += f". {data.examples[0].text}"
+
+    if not await _send_voice(context, review_session, text, language):
+        await context.bot.send_message(review_session.chat_id, "⚠️ Couldn't make the audio right now.")
+
+
+async def _send_voice(
+    context: ContextTypes.DEFAULT_TYPE,
+    review_session: ReviewSession,
+    text: str,
+    language: LanguageProfile,
+) -> bool:
+    """Replaces the session's voice message, if any; False if the audio couldn't be made."""
+
+    await _clear_voice(context, review_session)
+    try:
+        path = await audio.speech(text, language)
+    except audio.AudioError:
+        logger.exception("No audio for %r", text)
+        return False
+
+    sent = await context.bot.send_voice(review_session.chat_id, path)
+    review_session.voice_message_id = sent.message_id
+    return True
+
+
+async def _clear_voice(context: ContextTypes.DEFAULT_TYPE, review_session: ReviewSession) -> None:
+    if review_session.voice_message_id is None:
+        return
+    voice_message_id, review_session.voice_message_id = review_session.voice_message_id, None
+    try:
+        await context.bot.delete_message(review_session.chat_id, voice_message_id)
+    except TelegramError:
+        # Deleted by hand, or too old to delete
+        pass
 
 
 async def _remove_keyboard(context: ContextTypes.DEFAULT_TYPE, review_session: ReviewSession) -> None:

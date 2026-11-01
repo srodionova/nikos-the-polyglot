@@ -16,6 +16,7 @@ CHOOSE = "pick"        # multiple choice; arg: option index
 DONT_KNOW = "idk"      # any quiz mode: give up, counts as Again
 NEXT = "next"          # after a wrong answer: accept Again and continue
 I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
+LISTEN = "listen"      # on an answer: send the word and example as a voice message
 STOP = "stop"
 MORE = "more"          # after a full session: start the next batch
 
@@ -53,8 +54,12 @@ def parse_callback(data: str) -> tuple[str, int | None, int | None]:
     return action, card_id, arg
 
 
-def _stop_row() -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton("⏹ Stop", callback_data=callback(STOP))]
+def _stop_row(listen_to: int | None = None) -> list[InlineKeyboardButton]:
+    """`listen_to`: a card id, to add a Listen button."""
+    row = [InlineKeyboardButton("⏹ Stop", callback_data=callback(STOP))]
+    if listen_to is not None:
+        row.insert(0, InlineKeyboardButton("🔊 Listen", callback_data=callback(LISTEN, listen_to)))
+    return row
 
 
 def next_batch_keyboard(size: int) -> InlineKeyboardMarkup:
@@ -71,7 +76,12 @@ def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMark
     ])
 
 
-def rating_keyboard(card_id: int, intervals: dict[fsrs.Rating, timedelta]) -> InlineKeyboardMarkup:
+def rating_keyboard(
+    card_id: int,
+    intervals: dict[fsrs.Rating, timedelta],
+    *,
+    listen: bool = False,
+) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(
@@ -80,7 +90,7 @@ def rating_keyboard(card_id: int, intervals: dict[fsrs.Rating, timedelta]) -> In
             )
             for rating, emoji in RATING_EMOJI.items()
         ],
-        _stop_row(),
+        _stop_row(card_id if listen else None),
     ])
 
 
@@ -104,11 +114,11 @@ def typing_keyboard(card_id: int) -> InlineKeyboardMarkup:
     ]])
 
 
-def after_mistake_keyboard(card_id: int, *, can_override: bool) -> InlineKeyboardMarkup:
+def after_mistake_keyboard(card_id: int, *, can_override: bool, listen: bool = False) -> InlineKeyboardMarkup:
     row = [InlineKeyboardButton("▶ Next", callback_data=callback(NEXT, card_id))]
     if can_override:
         row.append(InlineKeyboardButton("✋ I was right", callback_data=callback(I_WAS_RIGHT, card_id)))
-    return InlineKeyboardMarkup([row, _stop_row()])
+    return InlineKeyboardMarkup([row, _stop_row(card_id if listen else None)])
 
 
 def practice_menu_keyboard() -> InlineKeyboardMarkup:
@@ -118,5 +128,5 @@ def practice_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [button("🔀 Mixed", PracticeMode.MIXED), button("🔤 Multiple choice", PracticeMode.MULTIPLE_CHOICE)],
         [button("📝 Fill the gap", PracticeMode.FILL_GAP), button("✍️ Typing", PracticeMode.TYPING)],
-        [button("🧩 Forms", PracticeMode.FORMS)],
+        [button("🧩 Forms", PracticeMode.FORMS), button("🎧 Dictation", PracticeMode.DICTATION)],
     ])

@@ -72,6 +72,8 @@ class LanguageProfile(ABC):
     translations_url: str | None = None
     # Tatoeba language codes: (studied language, translations), for example sentences
     tatoeba_codes: tuple[str, str] | None = None
+    # macOS voice for `say`; None: no audio
+    voice: str | None = None
 
     @property
     def label(self) -> str:

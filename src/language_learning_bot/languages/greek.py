@@ -91,6 +91,7 @@ class Greek(LanguageProfile):
     dictionary_sources = {"kaikki": "https://kaikki.org/dictionary/Greek/kaikki.org-dictionary-Greek.jsonl.gz"}
     translations_url = "https://download.wikdict.com/dictionaries/sqlite/2/en-el.sqlite3"
     tatoeba_codes = ("ell", "eng")
+    voice = "Melina"
     form_example = ("έγραψα", "γράφω")
     translation_example = ("sea", "θάλασσα")
 

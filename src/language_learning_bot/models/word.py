@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, Enum, ForeignKey, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from language_learning_bot.db.base import Base
@@ -83,6 +83,12 @@ class Word(Base):
     )
 
     # Filled in by a background job (services/memory_hooks.py): NULL until then, "" if skipped
+    # A background job looked for examples (services/examples.py); never set means not yet
+    examples_checked: Mapped[bool] = mapped_column(
+        default=False,
+        server_default=false(),
+    )
+
     emoji: Mapped[str | None] = mapped_column(
         String(16),
         nullable=True,

@@ -4,7 +4,8 @@
     uv run import-dictionary el --refresh  # re-download the source data first
 
 It also downloads the language's WikDict English dictionary (data/translations-el.sqlite3),
-used as is, so words can be added by their English translation.
+used as is, so words can be added by their English translation, and builds example sentences
+from Tatoeba (data/sentences-el.sqlite3).
 """
 
 import argparse
@@ -19,7 +20,10 @@ from language_learning_bot.config import settings
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.services.dictionary.normalize import normalize
+from language_learning_bot.services.dictionary.sentences import build_sentences
 from language_learning_bot.services.dictionary.store import SCHEMA
+
+TATOEBA_URL = "https://downloads.tatoeba.org/exports/per_language"
 
 # Most informative tags first; "indicative" is the default mood, so it's left out
 TAG_ORDER = [
@@ -42,6 +46,10 @@ def translations_path(language_code: str) -> Path:
     return Path(settings.dictionary_dir) / f"translations-{language_code}.sqlite3"
 
 
+def sentences_path(language_code: str) -> Path:
+    return Path(settings.dictionary_dir) / f"sentences-{language_code}.sqlite3"
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("language", choices=sorted(STUDY_LANGUAGES))
@@ -57,6 +65,31 @@ def main(argv: list[str] | None = None) -> None:
 
     if language.translations_url is not None:
         _fetch(language.translations_url, translations_path(language.code), args.refresh)
+
+    import_sentences(language, args.refresh)
+
+
+def import_sentences(language: LanguageProfile, refresh: bool = False) -> None:
+    if language.tatoeba_codes is None:
+        return
+
+    study, translation = language.tatoeba_codes
+    directory = Path(settings.dictionary_dir)
+    studied = _fetch(f"{TATOEBA_URL}/{study}/{study}_sentences.tsv.bz2", directory / f"tatoeba-{study}.tsv.bz2", refresh)
+    translated = _fetch(
+        f"{TATOEBA_URL}/{translation}/{translation}_sentences.tsv.bz2",
+        directory / f"tatoeba-{translation}.tsv.bz2",
+        refresh,
+    )
+    links = _fetch(
+        f"{TATOEBA_URL}/{study}/{study}-{translation}_links.tsv.bz2",
+        directory / f"tatoeba-{study}-{translation}.tsv.bz2",
+        refresh,
+    )
+
+    output = sentences_path(language.code)
+    count = build_sentences(studied, translated, links, output)
+    print(f"Built {output}: {count} sentences")
 
 
 def download(language: LanguageProfile, refresh: bool = False) -> dict[str, Path]:

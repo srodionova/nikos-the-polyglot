@@ -55,6 +55,15 @@ class WordRepository:
 
         return list(result.scalars())
 
+    async def with_unchecked_examples(self, limit: int) -> list[Word]:
+        """Words the example job hasn't looked at, newest first."""
+
+        result = await self.session.execute(
+            select(Word).where(Word.examples_checked.is_(False)).order_by(Word.id.desc()).limit(limit)
+        )
+
+        return list(result.scalars())
+
     async def create(
         self,
         user_id: int,

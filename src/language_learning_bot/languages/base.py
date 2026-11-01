@@ -70,6 +70,8 @@ class LanguageProfile(ABC):
     translation_example: tuple[str, str] = ("", "")
     # WikDict English -> study language dictionary (SQLite), for adding words by their translation
     translations_url: str | None = None
+    # Tatoeba language codes: (studied language, translations), for example sentences
+    tatoeba_codes: tuple[str, str] | None = None
 
     @property
     def label(self) -> str:

@@ -37,7 +37,8 @@ Greek (translations in English) and English (translations in Russian). See [PLAN
    ```
 
    Each also downloads a WikDict dictionary (12–20 MB) so words can be added by typing their
-   translation (English for Greek, Russian for English). Re-run with `--refresh` to pick up newer data.
+   translation (English for Greek, Russian for English), and Tatoeba sentences (up to 45 MB) for
+   words without examples. Re-run with `--refresh` to pick up newer data.
    The bot starts with whichever dictionaries are built.
 
 4. Run the bot:
@@ -102,4 +103,4 @@ Verb forms missing from Wiktionary and broken or missing adjective tables are ge
 dictionary is built. English cards combine Russian Wiktionary (Russian meanings and translated examples)
 with English Wiktionary (forms, pronunciation, more examples). Words typed as a translation are looked up in
 [WikDict](https://www.wikdict.com/)'s English–Greek and Russian–English dictionaries (CC BY-SA, built from
-Wiktionary's translation tables).
+Wiktionary's translation tables). Example sentences come from [Tatoeba](https://tatoeba.org/) (CC BY 2.0 FR).

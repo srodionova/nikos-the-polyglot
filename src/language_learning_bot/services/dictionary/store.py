@@ -16,6 +16,7 @@ from pathlib import Path
 from rapidfuzz import process
 from rapidfuzz.distance import OSA
 
+from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
 
@@ -111,6 +112,32 @@ class DictionaryStore:
             ))
 
         return matches[:limit]
+
+    def word_forms(self, lemma: str, part_of_speech: PartOfSpeech) -> set[str]:
+        """Every one-word form of `lemma` (exact spelling), from the entries of that part of speech if any."""
+
+        rows = self._connection.execute(
+            """
+            SELECT DISTINCT e.id, e.card
+            FROM forms f JOIN entries e ON e.id = f.entry_id
+            WHERE f.key = ? AND f.form = ? AND f.is_lemma = 1
+            """,
+            (normalize(lemma), lemma),
+        ).fetchall()
+
+        by_pos = {
+            entry_id: CardData.model_validate_json(card).part_of_speech
+            for entry_id, card in rows
+        }
+        entry_ids = [entry_id for entry_id, pos in by_pos.items() if pos == part_of_speech] or list(by_pos)
+
+        forms = set()
+        for entry_id in entry_ids:
+            forms.update(
+                form for (form,) in self._connection.execute("SELECT form FROM forms WHERE entry_id = ?", (entry_id,))
+                if " " not in form
+            )
+        return forms
 
     def lookup_typo(self, text: str, limit: int = 5) -> list[Match]:
         """Closest entries for a word that isn't in the dictionary as typed.

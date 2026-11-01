@@ -63,6 +63,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **No 💡 notes on review answers** — they were mostly "form of word" remarks nobody reads while reviewing. Notes stay in the add-word preview and /list.
 - [x] **A card that sticks** — the review answer shows an emoji beside the answer and a 🧠 one-line association, then the examples, with forms last so the sentences get read. A background job writes the hooks (20 words a minute, newest first), for old words too, so reviews never wait for the AI and every way of adding a word is covered.
 - [x] **Form drills** — /practice gets 🧩 Forms: "γράφω → Past?", "δρόμος → Article?", typed and graded with the usual forgiveness. Regular English forms (worked, dogs) are skipped. Mixed rounds include them too. Practice only: forms have no spaced-repetition schedule of their own.
+- [x] **Examples for every word** — a background job gives each word without examples two sentences: from Tatoeba when a short translated sentence uses one of its forms (exact spelling, so homographs rarely slip in), otherwise written by the AI. Runs a minute after a word is saved, so the add preview doesn't show them yet.
 
 ### Sources checked and rejected
 
@@ -71,7 +72,6 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 
 ### Open ideas
 
-- Tatoeba example sentences for the ~1/3 of words without examples (also enables more fill-the-gap).
 - Words Wiktionary only lists as "variant of …" (μιλώ → μιλάω): reuse the main verb's forms.
 - Russian translations: Russian Wiktionary (~13k Greek senses) or the AI.
 - KELLY frequency/CEFR list (CC BY-NC-SA) for "suggest words for my level".

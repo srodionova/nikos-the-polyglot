@@ -11,9 +11,11 @@ from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.services.bundles import AgentBundleSource
 from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
-from language_learning_bot.services.dictionary.importer import dictionary_path, translations_path
+from language_learning_bot.services.dictionary.importer import dictionary_path, sentences_path, translations_path
+from language_learning_bot.services.dictionary.sentences import SentenceIndex
 from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
+from language_learning_bot.services.examples import AgentExampleSource, ExampleFinder
 from language_learning_bot.services.memory_hooks import AgentHookSource, fill_next_batch
 
 logger = logging.getLogger(__name__)
@@ -80,6 +82,9 @@ def build_application() -> Application:
         application.job_queue.run_repeating(
             _fill_memory_hooks, interval=HOOK_INTERVAL_SECONDS, first=20, data=AgentHookSource(),
         )
+    application.job_queue.run_repeating(
+        _fill_examples, interval=HOOK_INTERVAL_SECONDS, first=40, data=_example_finder(application, use_ai),
+    )
 
     return application
 
@@ -111,6 +116,24 @@ def _card_generator() -> CardGenerator:
 
         case other:
             raise RuntimeError(f"Unknown CARD_SOURCE={other!r}; use 'dictionary' or 'agent'")
+
+
+def _example_finder(application: Application, use_ai: bool) -> ExampleFinder:
+    generator = application.bot_data[add_word.GENERATOR_KEY]
+    return ExampleFinder(
+        # Optional: without them the AI writes every example
+        sentences={
+            code: SentenceIndex(sentences_path(code))
+            for code in STUDY_LANGUAGES
+            if sentences_path(code).exists()
+        },
+        dictionaries=generator.dictionaries if isinstance(generator, DictionaryCardGenerator) else {},
+        ai=AgentExampleSource() if use_ai else None,
+    )
+
+
+async def _fill_examples(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await context.job.data.fill_next_batch()
 
 
 async def _fill_memory_hooks(context: ContextTypes.DEFAULT_TYPE) -> None:

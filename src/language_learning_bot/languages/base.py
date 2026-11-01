@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from language_learning_bot.i18n import t
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
 
@@ -125,9 +126,9 @@ class LanguageProfile(ABC):
         """Card with `key` set to the user's `value`. Raises InvalidEdit."""
         if key == TRANSLATION.key:
             if not value:
-                raise InvalidEdit("The translation can't be empty.")
+                raise InvalidEdit(t("edit.empty_translation"))
             return card.model_copy(update={"translation": value})
-        raise InvalidEdit(f"Can't edit {key}.")
+        raise InvalidEdit(t("edit.not_editable", field=key))
 
     @property
     @abstractmethod
@@ -156,7 +157,7 @@ class LanguageProfile(ABC):
 
     def pos_label(self, card: CardData) -> str:
         """Part of speech as shown next to the word, e.g. "noun, f." where gender matters."""
-        return card.part_of_speech.value
+        return t(f"pos.{card.part_of_speech.value}")
 
     def pronunciation(self, card: CardData) -> str | None:
         """Transcription shown next to the word, e.g. /ɡəʊ/; None where spelling is enough."""
@@ -219,8 +220,8 @@ class LanguageProfile(ABC):
         recall=True: show the meaning, the learner recalls the word.
         """
         if recall:
-            return f"<b>{escape(card.translation)}</b> · <i>{card.part_of_speech.value}</i>"
-        return f"<b>{escape(self.headword(card))}</b> · <i>{card.part_of_speech.value}</i>"
+            return f"<b>{escape(card.translation)}</b> · <i>{self.pos_label(card)}</i>"
+        return f"<b>{escape(self.headword(card))}</b> · <i>{self.pos_label(card)}</i>"
 
 
 _ACUTE = "́"  # combining acute: the Greek tonos and other stress marks

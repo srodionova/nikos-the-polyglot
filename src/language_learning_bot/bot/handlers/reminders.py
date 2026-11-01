@@ -26,7 +26,7 @@ from telegram.ext import (
 from language_learning_bot.bot.keyboards import reminders as kb
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
-from language_learning_bot.languages import STUDY_LANGUAGES
+from language_learning_bot.i18n import t
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
@@ -44,7 +44,7 @@ async def reminders_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
 
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     html, keyboard = _settings_screen(user)
@@ -66,15 +66,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             case kb.SET_HOUR:
                 hour = int(arg)
                 await repo.update(user, reminder_hour=hour, last_reminder_date=_first_reminder_skip(user, hour))
-                notice = f"✅ Reminder set for {hour:02}:00."
+                notice = t("reminders.set", hour=f"{hour:02}")
 
             case kb.OFF:
                 await repo.update(user, reminder_hour=None)
-                notice = "🔕 Reminders are off."
+                notice = t("reminders.off")
 
             case kb.TIMEZONE_MENU:
                 await query.edit_message_text(
-                    f"🌍 Your time zone is <b>{escape(user.timezone)}</b>. Pick yours:",
+                    t("reminders.your_zone", zone=escape(user.timezone)),
                     parse_mode=ParseMode.HTML,
                     reply_markup=kb.timezone_keyboard(),
                 )
@@ -82,13 +82,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
             case kb.SET_TIMEZONE:
                 await repo.update(user, timezone=arg)
-                notice = f"✅ Time zone set to {arg}."
+                notice = t("reminders.zone_set", zone=arg)
 
             case kb.OTHER_TIMEZONE:
                 context.user_data[AWAITING_TIMEZONE_KEY] = True
                 await query.edit_message_text(
-                    "✍️ Send your time zone as <code>Area/City</code>, e.g. <code>Europe/Athens</code> "
-                    "or <code>Asia/Tbilisi</code>.",
+                    t("reminders.send_zone"),
                     parse_mode=ParseMode.HTML,
                 )
                 return
@@ -111,7 +110,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
         await update.message.reply_text(
-            f"⚠️ I don't know the time zone «{name}». Try e.g. Europe/Athens.",
+            t("reminders.unknown_zone", zone=name),
         )
         raise ApplicationHandlerStop
 
@@ -121,19 +120,19 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user = await repo.get_by_telegram_id(update.effective_user.id)
         await repo.update(user, timezone=name)
 
-    html, keyboard = _settings_screen(user, f"✅ Time zone set to {name}.")
+    html, keyboard = _settings_screen(user, t("reminders.zone_set", zone=name))
     await update.message.reply_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
     raise ApplicationHandlerStop
 
 
 def _settings_screen(user: User, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:
     lines = [notice, ""] if notice else []
-    lines.append("⏰ <b>Daily reminder</b>")
+    lines.append(t("reminders.title"))
     if user.reminder_hour is None:
-        lines.append("Off. Pick a time to get a message when cards are due:")
+        lines.append(t("reminders.pick_time"))
     else:
-        lines.append(f"Every day at <b>{user.reminder_hour:02}:00</b>, if cards are due.")
-    lines.append(f"🌍 Time zone: {escape(user.timezone)}")
+        lines.append(t("reminders.every_day", hour=f"{user.reminder_hour:02}"))
+    lines.append(t("reminders.time_zone", zone=escape(user.timezone)))
     return "\n".join(lines), kb.settings_keyboard(user.reminder_hour)
 
 
@@ -170,11 +169,14 @@ async def _remind(context: ContextTypes.DEFAULT_TYPE, user: User, now: datetime)
         due = 0 if queue.early else len(queue.cards)
 
         if due:
-            language = STUDY_LANGUAGES[user.study_language]
+            # Runs outside any update, so the language is the learner's, not the current one
+            ui = user.native_language
+            name = t(f"language.{user.study_language}", ui=ui)
             try:
                 await context.bot.send_message(
                     user.telegram_id,
-                    f"📚 {due} {language.name} {'card is' if due == 1 else 'cards are'} due. /review",
+                    t("reminders.due_one", ui=ui, language=name) if due == 1
+                    else t("reminders.due_many", ui=ui, language=name, count=due),
                 )
             except Forbidden:
                 # The user blocked the bot: stop trying

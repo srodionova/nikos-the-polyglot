@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import english_wiktionary
 from language_learning_bot.languages.base import (
     TRANSLATION,
@@ -69,10 +70,10 @@ _CLEAR_VALUES = {"-", "—", "–"}
 # Typed before a word without changing it: "to go", "a dog"
 _ARTICLES = {"to", "a", "an", "the"}
 
-_FORM_LABELS = {
-    PartOfSpeech.VERB: {"past": "past", "past_participle": "past participle"},
-    PartOfSpeech.NOUN: {"plural": "plural"},
-    PartOfSpeech.ADJECTIVE: {"comparative": "comparative", "superlative": "superlative"},
+_FORM_KEYS = {
+    PartOfSpeech.VERB: ("past", "past_participle"),
+    PartOfSpeech.NOUN: ("plural",),
+    PartOfSpeech.ADJECTIVE: ("comparative", "superlative"),
 }
 
 
@@ -126,18 +127,17 @@ class English(LanguageProfile):
         return card.model_copy(update={"forms": forms})
 
     def form_questions(self, card: CardData) -> list[FormQuestion]:
-        labels = _FORM_LABELS.get(card.part_of_speech, {})
         # worked, dogs: nothing to learn; irregular forms and spelling changes are what's worth drilling
         regular = {card.lemma + ending for ending in ("s", "es", "d", "ed")}
         return [
-            FormQuestion(label.capitalize(), card.forms[key])
-            for key, label in labels.items()
+            FormQuestion(t(f"form.{key}").capitalize(), card.forms[key])
+            for key in _FORM_KEYS.get(card.part_of_speech, ())
             if card.forms.get(key) and card.forms[key] not in regular
         ]
 
     def answer_forms(self, card: CardData) -> str | None:
-        labels = _FORM_LABELS.get(card.part_of_speech, {})
-        shown = [f"{escape(card.forms[key])} <i>({label})</i>" for key, label in labels.items() if card.forms.get(key)]
+        keys = _FORM_KEYS.get(card.part_of_speech, ())
+        shown = [f"{escape(card.forms[key])} <i>({t(f'form.{key}')})</i>" for key in keys if card.forms.get(key)]
         return " · ".join(shown) or None
 
     @property
@@ -170,7 +170,7 @@ exact text of the word as it appears in the sentence.
     def to_card(self, response: EnglishCardResponse) -> CardData:
         if not response.is_valid:
             raise InvalidInput(
-                response.error or "This doesn't look like an English word.",
+                response.error or t("lookup.not_english"),
                 response.suggestions,
             )
 

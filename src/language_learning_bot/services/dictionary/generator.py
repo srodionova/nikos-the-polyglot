@@ -2,7 +2,7 @@
 
 import asyncio
 
-from language_learning_bot.languages import NATIVE_LANGUAGES
+from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import InvalidInput, LanguageProfile, NativeLanguage
 from language_learning_bot.services.cards.generator import Lookup
 from language_learning_bot.services.cards.models import CardData
@@ -38,9 +38,7 @@ class DictionaryCardGenerator:
 
         store = self.dictionaries.get(language.code)
         if store is None:
-            raise InvalidInput(
-                f"The {language.name} dictionary isn't installed yet: uv run import-dictionary {language.code}"
-            )
+            raise InvalidInput(t("lookup.not_installed", language=t(f"language.{language.code}"), code=language.code))
 
         if not language.is_written_in(text):
             return await self._lookup_translation(store, text, language, native)
@@ -51,11 +49,11 @@ class DictionaryCardGenerator:
 
         if not matches:
             matches = await asyncio.to_thread(store.lookup_typo, text)
-            notice = f"🔤 «{text}» isn't in the dictionary, so here's the closest match."
+            notice = t("lookup.closest", text=text)
 
         if not matches:
             suggestions = await asyncio.to_thread(store.suggest, text)
-            raise InvalidInput(f"I couldn't find «{text}» in the dictionary.", suggestions)
+            raise InvalidInput(t("lookup.not_found", text=text), suggestions)
 
         return Lookup([_with_notes(match, language, native) for match in matches], notice)
 
@@ -72,10 +70,7 @@ class DictionaryCardGenerator:
 
         index = self.translations.get(language.code)
         if index is None:
-            raise InvalidInput(
-                f"To add {language.name} words by their translation, download the translation dictionary: "
-                f"uv run import-dictionary {language.code}"
-            )
+            raise InvalidInput(t("lookup.no_translations", language=t(f"language.{language.code}"), code=language.code))
 
         words = await asyncio.to_thread(index.lookup, text)
         cards = []
@@ -91,10 +86,11 @@ class DictionaryCardGenerator:
 
         if not cards:
             # Translations the dictionary has no card for are still worth showing
-            raise InvalidInput(f"I couldn't find a {language.name} word for «{text}» in the dictionary.", words)
+            raise InvalidInput(t("lookup.no_word_for", language=t(f"language.{language.code}"), text=text), words)
 
-        noun = "word" if len(cards) == 1 else "words"
-        return Lookup(cards, f"🔎 {language.name} {noun} for «{text}»")
+        name = t(f"language.{language.code}")
+        key = "lookup.found_one" if len(cards) == 1 else "lookup.found_many"
+        return Lookup(cards, t(key, language=name, text=text))
 
 
 def _with_notes(match: Match, language: LanguageProfile, native: NativeLanguage) -> CardData:
@@ -102,12 +98,11 @@ def _with_notes(match: Match, language: LanguageProfile, native: NativeLanguage)
     notes = []
 
     if not match.is_lemma:
-        what = match.description or "a form"
-        notes.append(f"{match.form} — {what} of {card.lemma}")
+        what = match.description or t("lookup.a_form")
+        notes.append(t("lookup.form_note", form=match.form, what=what, lemma=card.lemma))
 
     if native.code != language.dictionary_translation_language:
-        name = NATIVE_LANGUAGES[language.dictionary_translation_language].name
-        notes.append(f"Translation is in {name}: the dictionary only has {name} translations.")
+        notes.append(t("lookup.other_language", language=t(f"language.{language.dictionary_translation_language}")))
 
     if not notes:
         return card

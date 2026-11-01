@@ -19,7 +19,7 @@ from language_learning_bot.bot.handlers import (
 from language_learning_bot.bot.commands import set_chat_menu, set_default_menus
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal, engine
-from language_learning_bot.i18n import set_language
+from language_learning_bot.i18n import set_language, t
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.bundles import AgentBundleSource
@@ -187,6 +187,6 @@ async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not isinstance(update, Update) or update.effective_chat is None:
         return
     try:
-        await update.effective_chat.send_message("⚠️ Something went wrong. Please try again.")
+        await update.effective_chat.send_message(t("common.error"))
     except TelegramError:
         logger.exception("Couldn't report the error to the chat")

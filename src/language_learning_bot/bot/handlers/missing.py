@@ -26,7 +26,7 @@ MAX_SHOWN = 50
 async def missing_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = await _load_user(update.effective_user.id)
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     html, keyboard = await _list_screen(user)
@@ -41,7 +41,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if action == CLEAR:
         await query.edit_message_text(
-            "🗑 Clear the whole list of words to describe later?",
+            t("missing.confirm_clear"),
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton(t("button.confirm_clear"), callback_data=MISSING_PREFIX + CONFIRM_CLEAR),
                 InlineKeyboardButton(t("button.cancel"), callback_data=MISSING_PREFIX + CANCEL),
@@ -62,20 +62,20 @@ async def _list_screen(user: User) -> tuple[str, InlineKeyboardMarkup | None]:
         missing = await MissingWordRepository(session).list(user.id, user.study_language)
 
     if not missing:
-        return "✅ No missing words. Words the dictionary doesn't know will be listed here.", None
+        return t("missing.empty"), None
 
     language = STUDY_LANGUAGES[user.study_language]
     now = utcnow()
     lines = [
-        f"📝 <b>Not found in the {language.name} dictionary</b> ({len(missing)})",
-        "<i>Kept to describe later. They disappear from here once found.</i>",
+        t("missing.title", language=t(f"language.{language.code}"), count=len(missing)),
+        t("missing.note"),
         "",
     ]
     for number, word in enumerate(missing[:MAX_SHOWN], start=1):
         times = f" · {word.lookups}×" if word.lookups > 1 else ""
-        lines.append(f"{number}. <b>{escape(word.text)}</b>{times} · {format_interval(now - word.last_seen)} ago")
+        lines.append(f"{number}. <b>{escape(word.text)}</b>{times} · {t('missing.ago', time=format_interval(now - word.last_seen))}")
     if len(missing) > MAX_SHOWN:
-        lines.append(f"… and {len(missing) - MAX_SHOWN} more")
+        lines.append(t("missing.more", count=len(missing) - MAX_SHOWN))
 
     keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(t("button.clear_list"), callback_data=MISSING_PREFIX + CLEAR)]])
     return "\n".join(lines), keyboard

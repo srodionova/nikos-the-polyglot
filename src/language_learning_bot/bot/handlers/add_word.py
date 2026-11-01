@@ -26,6 +26,7 @@ from telegram.ext import (
 
 from language_learning_bot.bot.keyboards import add_word as kb
 from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import InvalidEdit, InvalidInput
 from language_learning_bot.models.user import User
@@ -77,7 +78,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
 
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     editing = context.user_data.pop(EDITING_KEY, None)
@@ -86,10 +87,10 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if len(text) > MAX_INPUT_LENGTH:
-        await update.message.reply_text("Send me one word or a short phrase.")
+        await update.message.reply_text(t("add.too_long"))
         return
 
-    status = await update.message.reply_text(f"🔎 Looking up «{text}»…")
+    status = await update.message.reply_text(t("add.looking_up", text=text))
     await _generate_preview(status, context, user, text)
 
 
@@ -102,7 +103,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if draft is None:
         await query.edit_message_reply_markup(reply_markup=None)
-        await query.message.reply_text("This preview has expired. Send the word again.")
+        await query.message.reply_text(t("add.expired"))
         return
 
     async with SessionLocal() as session:
@@ -119,14 +120,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             await _show_preview(query.message, context, user, draft_id, draft)
 
         case kb.REGENERATE:
-            await query.edit_message_text(f"🔄 Regenerating «{escape(draft.text)}»…", parse_mode=ParseMode.HTML)
+            await query.edit_message_text(t("add.regenerating", text=escape(draft.text)), parse_mode=ParseMode.HTML)
             await _generate_preview(
                 query.message, context, user, draft.text, draft_id=draft_id, generator_key=draft.generator_key,
             )
 
         case kb.ASK_AGENT:
             await query.edit_message_text(
-                f"🤖 Asking AI about «{escape(draft.text)}»… (about 10 seconds)", parse_mode=ParseMode.HTML,
+                t("add.asking_ai", text=escape(draft.text)), parse_mode=ParseMode.HTML,
             )
             await _generate_preview(
                 query.message, context, user, draft.text, draft_id=draft_id, generator_key=FALLBACK_KEY,
@@ -135,14 +136,14 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         case kb.SKIP_AGENT:
             _drafts(context).pop(draft_id, None)
             await query.edit_message_text(
-                f"⏭ Skipped «{escape(draft.text)}». It's kept in /missing to describe later.",
+                t("add.skipped", text=escape(draft.text)),
                 parse_mode=ParseMode.HTML,
             )
 
         case kb.EDIT:
             context.user_data.pop(EDITING_KEY, None)
             await query.edit_message_text(
-                language.render(draft.card) + "\n\n✏️ <b>What do you want to edit?</b>",
+                language.render(draft.card) + "\n\n" + t("edit.what"),
                 parse_mode=ParseMode.HTML,
                 reply_markup=kb.edit_menu_keyboard(
                     draft_id,
@@ -157,12 +158,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 return
             context.user_data[EDITING_KEY] = (draft_id, query.message.message_id, field.key)
 
-            prompt = f"✏️ Send the new <b>{field.label.lower()}</b>."
+            prompt = t("edit.send_new", field=t(f"field.{field.key}").lower())
             current = language.field_value(draft.card, field.key)
             if current:
-                prompt += f"\nNow: <code>{escape(current)}</code>"
+                prompt += "\n" + t("edit.now", value=escape(current))
             if field.key != "translation":
-                prompt += "\nSend <code>-</code> to remove it."
+                prompt += "\n" + t("edit.remove_hint")
 
             await query.edit_message_text(
                 language.render(draft.card) + "\n\n" + prompt,
@@ -174,8 +175,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             context.user_data[EDITING_KEY] = (draft_id, query.message.message_id, None)
             await query.edit_message_text(
                 language.render(draft.card)
-                + "\n\n💬 <b>What should I change?</b>\n"
-                "Write it in your own words, e.g. <i>add the meaning “to text”</i> or <i>simpler examples</i>.",
+                + "\n\n" + t("add.what_to_change"),
                 parse_mode=ParseMode.HTML,
                 reply_markup=kb.cancel_edit_keyboard(draft_id),
             )
@@ -187,7 +187,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         case kb.DISCARD:
             _drafts(context).pop(draft_id, None)
             await query.edit_message_text(
-                language.render(draft.card) + "\n\n<i>🗑 Discarded</i>",
+                language.render(draft.card) + f"\n\n<i>{t('add.discarded')}</i>",
                 parse_mode=ParseMode.HTML,
             )
 
@@ -206,7 +206,7 @@ async def _apply_edit(
 
     draft: Draft | None = _drafts(context).get(draft_id)
     if draft is None:
-        await message.reply_text("This preview has expired. Send the word again.")
+        await message.reply_text(t("add.expired"))
         return
 
     if field_key is not None:
@@ -216,7 +216,7 @@ async def _apply_edit(
         except InvalidEdit as error:
             # Keep waiting for a valid value for the same field
             context.user_data[EDITING_KEY] = editing
-            await message.reply_text(f"⚠️ {error} Try again, or tap ↩️ Back to card.")
+            await message.reply_text(t("add.try_again", error=error))
             return
 
         # The lemma may have changed (edited present), so check for duplicates again
@@ -225,7 +225,7 @@ async def _apply_edit(
 
     # The edit prompt no longer needs its button; the updated card comes as a new message
     await _remove_keyboard(context, update.effective_chat.id, prompt_message_id)
-    status = await message.reply_text("✏️ Updating the card…")
+    status = await message.reply_text(t("add.updating"))
 
     if field_key is not None:
         await _show_preview(status, context, user, draft_id, draft)
@@ -259,25 +259,25 @@ async def _generate_preview(
     except InvalidInput as error:
         reply = f"🤔 {escape(error.message)}"
         if error.suggestions:
-            reply += "\n\nDid you mean: " + ", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions) + "?"
+            reply += "\n\n" + t("add.did_you_mean", words=", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions))
         keyboard = None
         if not generator.can_describe_unknown_words:
             async with SessionLocal() as session:
                 await MissingWordRepository(session).record(user.id, language.code, text)
-            reply += "\n\n📝 Saved to your list of words to describe later: /missing"
+            reply += "\n\n" + t("add.saved_to_missing")
 
             if context.bot_data.get(FALLBACK_KEY) is not None:
                 # Offer the fallback; the pending draft remembers the text for the button
                 draft_id = draft_id or uuid.uuid4().hex[:8]
                 _store_draft(context, draft_id, Draft(text=text, candidates=[], generator_key=FALLBACK_KEY))
-                reply += "\nOr ask AI to describe it now?"
+                reply += "\n" + t("add.ask_ai_now")
                 keyboard = kb.not_found_keyboard(draft_id)
 
         await status.edit_text(reply, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
     except CardGenerationError:
         logger.exception("Card generation failed for %r", text)
-        await status.edit_text("⚠️ Couldn't build a card right now. Please try again in a moment.")
+        await status.edit_text(t("add.failed"))
         return
 
     # Described now (dictionary rebuilt, or the agent did it): no longer missing
@@ -316,7 +316,7 @@ async def _show_preview(
     already_saved = draft.position in draft.saved
     html = language.render(card)
     if already_saved:
-        html = "📚 <b>Already in your list</b>\n\n" + html
+        html = f"<b>{t('add.already_saved')}</b>\n\n" + html
     if draft.notice:
         html = f"<i>{escape(draft.notice)}</i>\n\n" + html
 
@@ -365,10 +365,10 @@ async def _save(
         except IntegrityError:
             # Saved in the meantime, e.g. from another preview of the same word
             await session.rollback()
-            status = "📚 Already in your list"
+            status = t("add.already_saved")
         else:
             total = await repo.count(user.id, language.code)
-            status = f"✅ Saved · {total} {'word' if total == 1 else 'words'} in your list"
+            status = t("add.saved_one") if total == 1 else t("add.saved_many", total=total)
 
     _drafts(context).pop(draft_id, None)
     editing = context.user_data.get(EDITING_KEY)

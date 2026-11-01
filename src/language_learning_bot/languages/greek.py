@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import greek_wiktionary
 from language_learning_bot.languages.base import (
     TRANSLATION,
@@ -71,7 +72,7 @@ class GreekCardResponse(BaseModel):
     )
 
 
-_GENDER_ABBR = {"masculine": "m.", "feminine": "f.", "neuter": "n."}
+_GENDERS = ("masculine", "feminine", "neuter")
 
 # Keys match the verb forms stored on cards (see VerbForms)
 _VERB_FIELDS = [
@@ -123,7 +124,7 @@ class Greek(LanguageProfile):
 
         if value in _CLEAR_VALUES:
             if key == "present":
-                raise InvalidEdit("The present is the dictionary form, so it can't be removed.")
+                raise InvalidEdit(t("edit.present_required"))
             forms.pop(key, None)
             return card.model_copy(update={"forms": forms})
 
@@ -169,7 +170,7 @@ exact text of the word as it appears in the sentence.
     def to_card(self, response: GreekCardResponse) -> CardData:
         if not response.is_valid:
             raise InvalidInput(
-                response.error or "This doesn't look like a Greek word.",
+                response.error or t("lookup.not_greek"),
                 response.suggestions,
             )
 
@@ -228,7 +229,7 @@ exact text of the word as it appears in the sentence.
     def pos_label(self, card: CardData) -> str:
         gender = card.forms.get("gender")
         if card.part_of_speech is PartOfSpeech.NOUN and gender:
-            return f"noun, {_GENDER_ABBR[gender]}"
+            return f"{t('pos.noun')}, {t(f'gender.{gender}')}"
         return super().pos_label(card)
 
     def form_questions(self, card: CardData) -> list[FormQuestion]:
@@ -236,19 +237,19 @@ exact text of the word as it appears in the sentence.
 
         match card.part_of_speech:
             case PartOfSpeech.VERB:
-                parts = [("Past", forms.get("aorist")), ("Future (with θα)", forms.get("future"))]
+                parts = [(t("question.past"), forms.get("aorist")), (t("question.future"), forms.get("future"))]
             case PartOfSpeech.NOUN:
                 singular = forms.get("nominative_singular")
                 article = self.split_article(singular)[0] if singular else None
                 parts = [
-                    ("Article", article),
-                    ("Genitive", forms.get("genitive_singular")),
-                    ("Plural", forms.get("nominative_plural")),
+                    (t("question.article"), article),
+                    (t("question.genitive"), forms.get("genitive_singular")),
+                    (t("question.plural"), forms.get("nominative_plural")),
                 ]
             case PartOfSpeech.ADJECTIVE:
                 parts = [
-                    (label, (forms.get(gender) or {}).get("nom_sg"))
-                    for gender, label in (("feminine", "Feminine"), ("neuter", "Neuter"))
+                    (t(f"question.{gender}"), (forms.get(gender) or {}).get("nom_sg"))
+                    for gender in ("feminine", "neuter")
                 ]
             case _:
                 parts = []
@@ -262,12 +263,12 @@ exact text of the word as it appears in the sentence.
         match card.part_of_speech:
             case PartOfSpeech.VERB:
                 # The present is the headword already
-                parts = [(forms.get("aorist"), "past"), (forms.get("future"), "future")]
+                parts = [(forms.get("aorist"), t("form.past")), (forms.get("future"), t("form.future"))]
             case PartOfSpeech.NOUN:
-                parts = [(forms.get("genitive_singular"), "gen."), (forms.get("nominative_plural"), "pl.")]
+                parts = [(forms.get("genitive_singular"), t("form.gen_abbr")), (forms.get("nominative_plural"), t("form.pl_abbr"))]
             case PartOfSpeech.ADJECTIVE:
                 # Just the three genders: the full table lives in the dictionary view (/list)
-                parts = [((forms.get(gender) or {}).get("nom_sg"), abbr) for gender, abbr in _GENDER_ABBR.items()]
+                parts = [((forms.get(gender) or {}).get("nom_sg"), t(f"gender.{gender}")) for gender in _GENDERS]
             case _:
                 parts = []
 
@@ -282,7 +283,7 @@ exact text of the word as it appears in the sentence.
 
         match card.part_of_speech:
             case PartOfSpeech.VERB:
-                labels = {"present": "present", "aorist": "past", "future": "future"}
+                labels = {"present": t("form.present"), "aorist": t("form.past"), "future": t("form.future")}
                 return [
                     f"{label}: {escape(forms[key])}"
                     for key, label in labels.items()
@@ -292,19 +293,19 @@ exact text of the word as it appears in the sentence.
             case PartOfSpeech.NOUN:
                 lines = []
                 if forms.get("genitive_singular"):
-                    lines.append(f"genitive: {escape(forms['genitive_singular'])}")
+                    lines.append(f"{t('form.genitive')}: {escape(forms['genitive_singular'])}")
                 if forms.get("nominative_plural"):
-                    lines.append(f"plural: {escape(forms['nominative_plural'])}")
+                    lines.append(f"{t('form.plural')}: {escape(forms['nominative_plural'])}")
                 return lines
 
             case PartOfSpeech.ADJECTIVE:
-                lines = ["<i>nom / acc — singular · plural</i>"]
-                for gender, abbr in _GENDER_ABBR.items():
+                lines = [f"<i>{t('form.table_header')}</i>"]
+                for gender in _GENDERS:
                     f = forms.get(gender)
                     if not f:
                         continue
                     lines.append(
-                        f"<b>{abbr}</b> {escape(f['nom_sg'])} / {escape(f['acc_sg'])}"
+                        f"<b>{t(f'gender.{gender}')}</b> {escape(f['nom_sg'])} / {escape(f['acc_sg'])}"
                         f" · {escape(f['nom_pl'])} / {escape(f['acc_pl'])}"
                     )
                 return lines

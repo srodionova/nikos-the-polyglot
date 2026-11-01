@@ -14,12 +14,12 @@ BACK = "back"
 PRESET_HOURS = [8, 10, 12, 18, 20, 22]
 
 COMMON_TIMEZONES = [
-    ("🇬🇷 Athens", "Europe/Athens"),
-    ("🇷🇺 Moscow", "Europe/Moscow"),
-    ("🇩🇪 Berlin", "Europe/Berlin"),
-    ("🇬🇧 London", "Europe/London"),
-    ("🇺🇸 New York", "America/New_York"),
-    ("🌐 UTC", "UTC"),
+    ("zone.athens", "Europe/Athens"),
+    ("zone.moscow", "Europe/Moscow"),
+    ("zone.berlin", "Europe/Berlin"),
+    ("zone.london", "Europe/London"),
+    ("zone.new_york", "America/New_York"),
+    ("zone.utc", "UTC"),
 ]
 
 
@@ -51,8 +51,8 @@ def settings_keyboard(current_hour: int | None) -> InlineKeyboardMarkup:
 
 def timezone_keyboard() -> InlineKeyboardMarkup:
     buttons = [
-        InlineKeyboardButton(label, callback_data=callback(SET_TIMEZONE, name))
-        for label, name in COMMON_TIMEZONES
+        InlineKeyboardButton(t(key), callback_data=callback(SET_TIMEZONE, name))
+        for key, name in COMMON_TIMEZONES
     ]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     rows.append([

@@ -3,6 +3,7 @@
 import random
 from enum import StrEnum
 
+from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.models.review import Direction, QuizMode, ReviewCard
 from language_learning_bot.models.word import Word
@@ -61,7 +62,7 @@ def plan_round(
         items.append((card, quiz_mode))
 
     if not items:
-        raise NotEnoughWords(_NOT_ENOUGH[mode])
+        raise NotEnoughWords(t(_NOT_ENOUGH[mode], options=MULTIPLE_CHOICE_OPTIONS))
 
     rng.shuffle(items)
     return items[:size]
@@ -76,12 +77,12 @@ _QUIZ_MODES = {
 }
 
 _NOT_ENOUGH = {
-    PracticeMode.MIXED: "Add a few words first: send me any word to add it.",
-    PracticeMode.MULTIPLE_CHOICE: f"Multiple choice needs at least {MULTIPLE_CHOICE_OPTIONS} words in your list.",
-    PracticeMode.FILL_GAP: "None of your words has an example sentence to fill in yet.",
-    PracticeMode.TYPING: "Add a few words first: send me any word to add it.",
-    PracticeMode.FORMS: "None of your words has forms to practise yet.",
-    PracticeMode.DICTATION: "Add a few words first: send me any word to add it.",
+    PracticeMode.MIXED: "practice.add_words_first",
+    PracticeMode.MULTIPLE_CHOICE: "practice.needs_choices",
+    PracticeMode.FILL_GAP: "practice.needs_examples",
+    PracticeMode.TYPING: "practice.add_words_first",
+    PracticeMode.FORMS: "practice.needs_forms",
+    PracticeMode.DICTATION: "practice.add_words_first",
 }
 
 

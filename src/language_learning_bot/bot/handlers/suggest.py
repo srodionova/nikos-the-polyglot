@@ -34,7 +34,7 @@ _random = random.Random()
 async def suggest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = await _load_user(update.effective_user.id)
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     keyboard = InlineKeyboardMarkup([

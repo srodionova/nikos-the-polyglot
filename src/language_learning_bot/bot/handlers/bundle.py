@@ -41,12 +41,12 @@ MAX_PENDING = 5
 async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = await _load_user(update.effective_user.id)
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     source: BundleSource | None = context.bot_data.get(SOURCE_KEY)
     if source is None:
-        await update.message.reply_text("📦 Bundles need the AI, which is turned off (AGENT_FALLBACK=false).")
+        await update.message.reply_text(t("bundle.needs_ai"))
         return
 
     topic = " ".join(context.args).strip()
@@ -59,7 +59,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     size = bundle_size(topic)
 
     status = await update.message.reply_text(
-        f"📦 Picking {size} {language.name} words for «{escape(topic)}»… This can take a minute.",
+        t("bundle.picking", size=size, language=t(f"language.{language.code}"), topic=escape(topic)),
         parse_mode=ParseMode.HTML,
     )
     await status.chat.send_action(ChatAction.TYPING)
@@ -68,7 +68,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         response = await source.word_list(topic, size, language, native)
     except CardGenerationError:
         logger.exception("Bundle generation failed for %r", topic)
-        await status.edit_text("⚠️ Couldn't make the list right now. Please try again in a moment.")
+        await status.edit_text(t("bundle.failed"))
         return
 
     generator = context.bot_data.get(GENERATOR_KEY)
@@ -77,7 +77,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     bundle = await asyncio.to_thread(build_bundle, response, store)
 
     if not bundle.cards:
-        await status.edit_text(f"🤷 I couldn't find words for «{escape(topic)}». Try another topic.")
+        await status.edit_text(t("bundle.nothing_found", topic=escape(topic)))
         return
 
     new_cards = await _new_cards(user, bundle.cards)

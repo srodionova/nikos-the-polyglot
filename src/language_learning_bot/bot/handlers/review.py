@@ -57,8 +57,6 @@ logger = logging.getLogger(__name__)
 
 SESSION_KEY = "review_session"  # in user_data
 
-EMPTY_LIST = "📭 Your list is empty. Send me a word to add it."
-
 TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM, QuizMode.DICTATION}
 
 _random = random.Random()
@@ -113,7 +111,7 @@ async def review_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     user = await _load_user(update.effective_user.id)
 
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     await _end_previous_session(context)
@@ -128,17 +126,17 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     user = await _load_user(update.effective_user.id)
 
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     async with SessionLocal() as session:
         word_count = await WordRepository(session).count(user.id, user.study_language)
     if word_count == 0:
-        await update.message.reply_text(EMPTY_LIST)
+        await update.message.reply_text(t("common.empty_list"))
         return
 
     await update.message.reply_text(
-        "🏋️ <b>Practice</b>\nQuiz yourself on random words. This doesn't change your review schedule.",
+        t("practice.menu"),
         parse_mode=ParseMode.HTML,
         reply_markup=kb.practice_menu_keyboard(),
     )
@@ -161,7 +159,7 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     if mode is PracticeMode.DICTATION and not audio.available(language):
-        await query.answer("🤷 Dictation needs audio, which isn't available here.", show_alert=True)
+        await query.answer(t("practice.no_audio"), show_alert=True)
         return
 
     await query.answer()
@@ -211,7 +209,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     challenge = review_session.challenge if review_session else None
     if challenge is None or challenge.card_id != card_id or not _accepts(challenge, action):
         # Double tap, an old message, or the bot restarted mid-session
-        await query.answer("This card is no longer active. Send /review to continue.")
+        await query.answer(t("review.card_inactive"))
         await query.edit_message_reply_markup(reply_markup=None)
         return
 
@@ -222,7 +220,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not await _card_exists(user, card_id):
         # The word was deleted (/list) while its card was on screen
         review_session.challenge = None
-        html, keyboard = await _next_screen(context, user, "<i>🗑 That word was deleted.</i>")
+        html, keyboard = await _next_screen(context, user, f"<i>{t('review.word_deleted')}</i>")
         await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
 
@@ -239,7 +237,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         case kb.SKIP:
             interval = await _record(user, review_session, challenge.skip_rating)
-            result = _result_line("⏭ Skipped", interval)
+            result = _result_line(t("review.skipped"), interval)
             html, keyboard = await _next_screen(context, user, result)
 
         case kb.RATE:
@@ -248,18 +246,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             result = _result_line(t(kb.RATING_KEYS[rating]), interval)
             if rating == fsrs.Rating.Again and challenge.confidence == Confidence.SURE:
                 # Mistakes made with confidence are the ones most worth a second look
-                result += "\n<i>😮 You felt sure about that one! It's coming back soon.</i>"
+                result += f"\n<i>{t('review.sure_mistake')}</i>"
             html, keyboard = await _next_screen(context, user, result)
 
         case kb.CHOOSE:
             if arg == challenge.correct_option:
                 interval = await _record(user, review_session, fsrs.Rating.Good)
-                result = _result_line("✅ Correct", interval)
+                result = _result_line(t("verdict.correct"), interval)
                 html, keyboard = await _next_screen(context, user, result)
             else:
                 await _record(user, review_session, fsrs.Rating.Again, keep_challenge=True)
                 chosen = challenge.options[arg]
-                html, keyboard = await _mistake_screen(user, review_session, f"You chose: {escape(chosen)}")
+                html, keyboard = await _mistake_screen(user, review_session, t("review.you_chose", answer=escape(chosen)))
 
         case kb.DONT_KNOW:
             await _record(user, review_session, fsrs.Rating.Again, keep_challenge=True)
@@ -273,7 +271,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         case kb.I_WAS_RIGHT:
             interval = await _record(user, review_session, fsrs.Rating.Good)
-            result = _result_line(_with_translation(challenge, "✋ Counted as correct"), interval)
+            result = _result_line(_with_translation(challenge, t("review.counted_correct")), interval)
             html, keyboard = await _next_screen(context, user, result)
 
         case _:
@@ -300,13 +298,13 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if not await _card_exists(user, challenge.card_id):
         review_session.challenge = None
-        html, keyboard = await _next_screen(context, user, "<i>🗑 That word was deleted.</i>")
+        html, keyboard = await _next_screen(context, user, f"<i>{t('review.word_deleted')}</i>")
         await _send(update.message, review_session, html, keyboard)
         raise ApplicationHandlerStop
 
     if result.verdict is Verdict.WRONG:
         challenge.phase = Phase.MISTAKE_PENDING
-        html, keyboard = await _mistake_screen(user, review_session, f"You wrote: {escape(answer)}")
+        html, keyboard = await _mistake_screen(user, review_session, t("review.you_wrote", answer=escape(answer)))
     else:
         interval = await _record(user, review_session, result.rating)
         line = _with_translation(challenge, _verdict_line(result.verdict, challenge.expected))
@@ -340,7 +338,7 @@ def _result_line(label: str, interval: timedelta | None) -> str:
     """"✅ Correct · next in 3d" for reviews; just the label in practice (no schedule)."""
     if interval is None:
         return f"<i>{label}</i>"
-    return f"<i>{label} · next in {scheduler.format_interval(interval)}</i>"
+    return f"<i>{label} · {t('review.next_in', interval=scheduler.format_interval(interval))}</i>"
 
 
 def _with_translation(challenge: Challenge, line: str) -> str:
@@ -351,11 +349,11 @@ def _with_translation(challenge: Challenge, line: str) -> str:
 def _verdict_line(verdict: Verdict, expected: str) -> str:
     answer = f"<b>{escape(expected)}</b>"
     return {
-        Verdict.CORRECT: "✅ Correct",
-        Verdict.ACCENT: f"✅ Almost: check the accent, {answer}",
-        Verdict.ARTICLE: f"✅ Almost: check the article, {answer}",
-        Verdict.FORM: f"✅ Right word, but the sentence needs {answer}",
-        Verdict.TYPO: f"✅ Almost: {answer}",
+        Verdict.CORRECT: t("verdict.correct"),
+        Verdict.ACCENT: t("verdict.accent", answer=answer),
+        Verdict.ARTICLE: t("verdict.article", answer=answer),
+        Verdict.FORM: t("verdict.form", answer=answer),
+        Verdict.TYPO: t("verdict.typo", answer=answer),
     }[verdict]
 
 
@@ -411,7 +409,7 @@ async def _next_screen(
 
     if not cards:
         context.user_data.pop(SESSION_KEY, None)
-        return EMPTY_LIST, None
+        return t("common.empty_list"), None
 
     if review_session.practice is not None:
         html, keyboard = _next_practice_screen(context, user, language, cards, now, result_line)
@@ -442,11 +440,11 @@ async def _next_screen(
     if result_line:
         lines.append(result_line)
     if queue.early:
-        lines.append("<i>⏩ Nothing else is due, so this one comes back early.</i>")
+        lines.append(f"<i>{t('review.early')}</i>")
     if lines:
         lines.append("")
     left = min(len(queue.cards), left_in_session)
-    lines += [_direction_label(user, card), "", question, "", f"<i>{left} left</i>"]
+    lines += [_direction_label(user, card), "", question, "", f"<i>{t('review.left', count=left)}</i>"]
 
     return "\n".join(lines), keyboard
 
@@ -482,7 +480,7 @@ def _next_practice_screen(
     number = practice.total - len(practice.items)
     lines = [result_line, ""] if result_line else []
     label = t(PRACTICE_LABELS[challenge.mode]) if challenge.mode in PRACTICE_LABELS else _direction_label(user, card)
-    lines += [label, "", question, "", f"<i>🏋️ Practice · {number} / {practice.total}</i>"]
+    lines += [label, "", question, "", f"<i>{t('review.practice_progress', number=number, total=practice.total)}</i>"]
     return "\n".join(lines), keyboard
 
 
@@ -500,7 +498,7 @@ def _question(
 
     data = CardData.from_word(card.word)
     recall = card.direction == Direction.RECALL
-    pos = f"<i>{data.part_of_speech.value}</i>"
+    pos = f"<i>{t(f'pos.{data.part_of_speech.value}')}</i>"
 
     distractors = _distractors(language, card, all_cards, recall)
     example = gap_example(data)
@@ -527,9 +525,9 @@ def _question(
             challenge.correct_option = options.index(correct)
 
             if recall:
-                question = f"<b>{escape(data.translation)}</b> · {pos}\n\nWhich word is it?"
+                question = f"<b>{escape(data.translation)}</b> · {pos}\n\n{t('question.which_word')}"
             else:
-                question = f"<b>{escape(language.headword(data))}</b> · {pos}\n\nWhat does it mean?"
+                question = f"<b>{escape(language.headword(data))}</b> · {pos}\n\n{t('question.what_means')}"
             return question, kb.choice_keyboard(card.id, options), challenge
 
         case QuizMode.FILL_GAP:
@@ -542,8 +540,8 @@ def _question(
             hint = f"\n     <i>{escape(example.translation)}</i>" if example.translation else ""
             question = (
                 f"📝 {gapped}{hint}\n\n"
-                f"Missing: <b>{escape(short_translation(data.translation))}</b> · {pos}\n"
-                "✍️ Type the missing word."
+                f"{t('question.missing', word=escape(short_translation(data.translation)), pos=pos)}\n"
+                f"{t('question.type_missing')}"
             )
             return question, kb.typing_keyboard(card.id), challenge
 
@@ -554,19 +552,20 @@ def _question(
             question = (
                 f"<b>{escape(data.lemma)}</b> · {escape(short_translation(data.translation))}\n\n"
                 f"🧩 {escape(form.label)}?\n"
-                "✍️ Type it."
+                f"{t('question.type_it')}"
             )
             return question, kb.typing_keyboard(card.id), challenge
 
         case QuizMode.DICTATION:
             challenge.expected = data.lemma
             challenge.translation = short_translation(data.translation)
-            return "🎧 Type the word you hear.", kb.typing_keyboard(card.id), challenge
+            return t("question.dictation"), kb.typing_keyboard(card.id), challenge
 
         case QuizMode.TYPING:
             challenge.expected = language.headword(data)
-            hint = " (article optional)" if language.split_article(challenge.expected)[0] else ""
-            question = f"<b>{escape(data.translation)}</b> · {pos}\n\n✍️ Type the {language.name} word{hint}."
+            hint = t("question.article_optional") if language.split_article(challenge.expected)[0] else ""
+            name = t(f"language.{language.code}")
+            question = f"<b>{escape(data.translation)}</b> · {pos}\n\n{t('question.type_word', language=name, hint=hint)}"
             return question, kb.typing_keyboard(card.id), challenge
 
         case _:
@@ -576,7 +575,7 @@ def _question(
             skip_interval = scheduler.preview(card, now)[challenge.skip_rating]
             keyboard = kb.front_keyboard(card.id, skip_interval)
             front = language.render_front(data, recall=recall)
-            return f"{front}\n\n<i>Do you know it? Tap to see the answer.</i>", keyboard, challenge
+            return f"{front}\n\n<i>{t('question.do_you_know')}</i>", keyboard, challenge
 
 
 def _distractors(language: LanguageProfile, card: ReviewCard, all_cards: list[ReviewCard], recall: bool) -> list[str]:
@@ -610,7 +609,7 @@ async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, Inlin
     html = "\n".join([
         _render_answer(user, card),
         "",
-        "<i>How well did you remember?</i>",
+        f"<i>{t('review.how_well')}</i>",
         f"<i>{t('rating.legend')}</i>",
     ])
 
@@ -630,11 +629,11 @@ async def _mistake_screen(
     async with SessionLocal() as session:
         card = await ReviewRepository(session).get(challenge.card_id, user.id)
 
-    lines = ["❌ <b>Not quite.</b>" if detail else "🤷 <b>Here's the answer.</b>"]
+    lines = [t("review.not_quite") if detail else t("review.here_is_answer")]
     if detail:
         lines.append(detail)
     if challenge.expected:
-        lines.append(f"Correct: <b>{escape(challenge.expected)}</b>")
+        lines.append(t("review.correct_answer", answer=escape(challenge.expected)))
     lines += ["", _render_answer(user, card)]
 
     keyboard = kb.after_mistake_keyboard(
@@ -673,23 +672,23 @@ def _summary(
     again = review_session.again if review_session else 0
 
     if reviewed == 0 and not stopped:
-        title = "✅ Nothing to review right now."
+        title = t("summary.nothing")
     elif stopped:
-        title = "⏹ Session stopped."
+        title = t("summary.stopped")
     elif waiting:
-        title = "☕ Good session!"
+        title = t("summary.good_session")
     else:
-        title = "🎉 All done for now!"
+        title = t("summary.all_done")
 
     lines = [f"<b>{title}</b>"]
     if reviewed:
-        lines.append(f"Reviewed: {reviewed}" + (f" · again: {again}" if again else ""))
+        lines.append(t("summary.reviewed", count=reviewed) + (t("summary.again", count=again) if again else ""))
     if next_available is not None:
-        lines.append(f"Next card in {scheduler.format_interval(next_available - utcnow())}.")
+        lines.append(t("summary.next_card", interval=scheduler.format_interval(next_available - utcnow())))
     if waiting:
-        lines.append(f"{waiting} more {'word is' if waiting == 1 else 'words are'} waiting.")
+        lines.append(t("summary.waiting_one") if waiting == 1 else t("summary.waiting_many", count=waiting))
     if stopped:
-        lines.append("Send /review to continue.")
+        lines.append(t("summary.continue"))
 
     return "\n".join(lines)
 
@@ -698,11 +697,11 @@ def _practice_summary(review_session: ReviewSession, stopped: bool) -> str:
     practice = review_session.practice
     answered = review_session.reviewed
 
-    title = "⏹ Practice stopped." if stopped else "🏁 Practice done!"
+    title = t("summary.practice_stopped") if stopped else t("summary.practice_done")
     lines = [f"<b>{title}</b>"]
     if answered:
-        lines.append(f"Correct: {practice.correct} / {answered}")
-    lines.append("Send /practice for another round.")
+        lines.append(t("summary.correct", correct=practice.correct, total=answered))
+    lines.append(t("summary.another_round"))
     return "\n".join(lines)
 
 
@@ -745,7 +744,7 @@ async def _listen(
         text += f". {data.examples[0].text}"
 
     if not await _send_voice(context, review_session, text, language):
-        await context.bot.send_message(review_session.chat_id, "⚠️ Couldn't make the audio right now.")
+        await context.bot.send_message(review_session.chat_id, t("review.no_audio"))
 
 
 async def _send_voice(

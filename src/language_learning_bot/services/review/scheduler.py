@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import fsrs
 
+from language_learning_bot.i18n import t
 from language_learning_bot.models.review import ReviewCard
 
 SCHEDULER = fsrs.Scheduler()
@@ -30,13 +31,13 @@ def format_interval(interval: timedelta) -> str:
     minutes = interval.total_seconds() / 60
 
     if minutes < 60:
-        return f"{max(1, round(minutes))}m"
+        return t("interval.minutes", count=max(1, round(minutes)))
     hours = minutes / 60
     if hours < 24:
-        return f"{round(hours)}h"
+        return t("interval.hours", count=round(hours))
     days = hours / 24
     if days < 30:
-        return f"{round(days)}d"
+        return t("interval.days", count=round(days))
     if days < 365:
-        return f"{round(days / 30)}mo"
-    return f"{days / 365:.1f}y"
+        return t("interval.months", count=round(days / 30))
+    return t("interval.years", count=f"{days / 365:.1f}")

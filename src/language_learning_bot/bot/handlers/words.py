@@ -19,6 +19,7 @@ from language_learning_bot.bot.handlers.review import SESSION_KEY as REVIEW_SESS
 from language_learning_bot.bot.keyboards import words as kb
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import InvalidEdit, LanguageProfile
 from language_learning_bot.models.review import Direction
@@ -43,7 +44,7 @@ SEARCHING_KEY = "list_searching"  # in user_data: id of the "send a word" prompt
 async def list_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = await _load_user(update.effective_user.id)
     if user is None or not user.is_onboarded:
-        await update.message.reply_text("Let's set up your languages first: /start")
+        await update.message.reply_text(t("common.setup_first"))
         return
 
     context.user_data.pop(SEARCHING_KEY, None)
@@ -70,7 +71,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if action == kb.SEARCH:
         context.user_data[SEARCHING_KEY] = query.message.message_id
         await query.edit_message_text(
-            f"🔎 Send a word to find, in {language.name} or as its translation. Any form works.",
+            t("words.search_prompt", language=t(f"language.{language.code}")),
             reply_markup=kb.cancel_search_keyboard(),
         )
         return
@@ -98,7 +99,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         word = await repo.get(word_id, user.id)
 
         if word is None:
-            html, keyboard = await _list_screen(context, user, page=0, notice="That word no longer exists.")
+            html, keyboard = await _list_screen(context, user, page=0, notice=t("words.gone"))
             await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
             return
 
@@ -109,7 +110,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 html, keyboard = _word_screen(user, word)
 
             case kb.EDIT:
-                html = language.render(card) + "\n\n✏️ <b>What do you want to edit?</b>"
+                html = language.render(card) + "\n\n" + t("edit.what")
                 keyboard = kb.edit_menu_keyboard(word.id, language.editable_fields(card))
 
             case kb.FIELD:
@@ -118,20 +119,17 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                     return
                 context.user_data[EDITING_KEY] = (word.id, field.key, query.message.message_id)
 
-                prompt = f"✏️ Send the new <b>{field.label.lower()}</b>."
+                prompt = t("edit.send_new", field=t(f"field.{field.key}").lower())
                 current = language.field_value(card, field.key)
                 if current:
-                    prompt += f"\nNow: <code>{escape(current)}</code>"
+                    prompt += "\n" + t("edit.now", value=escape(current))
                 if field.key != "translation":
-                    prompt += "\nSend <code>-</code> to remove it."
+                    prompt += "\n" + t("edit.remove_hint")
                 html = language.render(card) + "\n\n" + prompt
                 keyboard = kb.back_to_word_keyboard(word.id)
 
             case kb.DELETE:
-                html = (
-                    f"🗑 Delete <b>{escape(language.headword(card))}</b>?\n"
-                    "Its review progress will be lost."
-                )
+                html = t("words.confirm_delete", word=escape(language.headword(card)))
                 keyboard = kb.confirm_delete_keyboard(word.id)
 
             case kb.CONFIRM_DELETE:
@@ -139,7 +137,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 await repo.delete(word)
                 html, keyboard = await _list_screen(
                     context, user, page=context.user_data.get(PAGE_KEY, 0),
-                    notice=f"🗑 Deleted <b>{escape(headword)}</b>.",
+                    notice=t("words.deleted", word=escape(headword)),
                 )
 
             case _:
@@ -167,14 +165,14 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         word = await repo.get(word_id, user.id)
         if word is None:
             context.user_data.pop(EDITING_KEY, None)
-            await update.message.reply_text("That word no longer exists.")
+            await update.message.reply_text(t("words.gone"))
             raise ApplicationHandlerStop
 
         try:
             edited = language.apply_edit(CardData.from_word(word), field_key, update.message.text.strip())
         except InvalidEdit as error:
             # Keep waiting for a valid value
-            await update.message.reply_text(f"⚠️ {error} Try again, or tap ↩️ Back.")
+            await update.message.reply_text(t("words.try_again", error=error))
             raise ApplicationHandlerStop
 
         try:
@@ -182,12 +180,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except IntegrityError:
             await session.rollback()
             await update.message.reply_text(
-                f"⚠️ <b>{escape(edited.lemma)}</b> is already in your list. Try another value, or tap ↩️ Back.",
+                t("words.duplicate", word=escape(edited.lemma)),
                 parse_mode=ParseMode.HTML,
             )
             raise ApplicationHandlerStop
 
-        html, keyboard = _word_screen(user, word, notice="✅ Saved")
+        html, keyboard = _word_screen(user, word, notice=t("words.saved"))
 
     context.user_data.pop(EDITING_KEY, None)
     try:
@@ -241,9 +239,9 @@ async def _list_screen(
 
     if not words:
         if search:
-            lines.append(f"🔎 Nothing found for «{escape(search)}».")
+            lines.append(t("words.nothing_found", search=escape(search)))
             return "\n".join(lines), kb.no_results_keyboard()
-        lines.append("📭 Your list is empty. Send me a word to add it.")
+        lines.append(t("common.empty_list"))
         return "\n".join(lines), None
 
     pages = (len(words) + PAGE_SIZE - 1) // PAGE_SIZE
@@ -252,11 +250,11 @@ async def _list_screen(
     shown = words[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
     if search:
-        lines.append(f"🔎 <b>«{escape(search)}»</b>: {len(words)} found")
+        lines.append(t("words.found", search=escape(search), count=len(words)))
     else:
-        lines.append(f"📖 <b>Your words</b> ({len(words)})")
+        lines.append(t("words.title", count=len(words)))
     if pages > 1:
-        lines[-1] += f" · page {page + 1}/{pages}"
+        lines[-1] += " · " + t("words.page", page=page + 1, pages=pages)
     lines.append("")
 
     for number, word in enumerate(shown, start=1):
@@ -267,7 +265,7 @@ async def _list_screen(
             f" — {escape(short_translation(card.translation))}"
         )
 
-    lines += ["", "<i>Tap a number to open a word.</i>"]
+    lines += ["", f"<i>{t('words.tap_number')}</i>"]
     return "\n".join(lines), kb.list_keyboard([word.id for word in shown], page, pages, searching=bool(search))
 
 
@@ -287,11 +285,11 @@ def _word_screen(user: User, word: Word, notice: str | None = None) -> tuple[str
             label = f"{native.flag} → {language.flag}"
 
         if card.last_review is None:
-            status = "not started"
+            status = t("words.not_started")
         elif card.due <= now:
-            status = "due now"
+            status = t("words.due_now")
         else:
-            status = f"next review in {format_interval(card.due - now)}"
+            status = t("words.next_review", interval=format_interval(card.due - now))
         lines.append(f"<i>{label}: {status}</i>")
 
     return "\n".join(lines), kb.word_keyboard(word.id)

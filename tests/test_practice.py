@@ -287,6 +287,27 @@ async def test_dictation_sends_the_word_and_clears_it_after_the_answer(sessionma
     assert fake_speech == ["γράφω"]  # nothing spoken after the round ended
 
 
+async def test_a_right_dictation_answer_shows_the_translation(sessionmaker, context, fake_speech):
+    await add_words(sessionmaker, "γράφω", "τρώω")
+    context.bot.send_voice.return_value = MagicMock(message_id=55)
+
+    await start_practice(context, PracticeMode.DICTATION)
+    lemma = challenge(context).expected
+    reply, _ = await type_answer(context, lemma)
+
+    assert f"✅ Correct · meaning of {lemma}" in reply
+    assert lemma not in reply.split("\n")[0].replace(f"meaning of {lemma}", "")  # only the translation
+
+
+async def test_other_typed_modes_add_no_translation(sessionmaker, context):
+    await add_noun(sessionmaker, NOUN_FORMS)
+
+    await start_practice(context, PracticeMode.TYPING)
+    reply, _ = await type_answer(context, challenge(context).expected)
+
+    assert "road" not in reply.split("\n")[0]
+
+
 async def test_dictation_without_audio(sessionmaker, context, monkeypatch):
     await add_words(sessionmaker, "γράφω")
     monkeypatch.setattr(review.audio, "available", lambda language: False)

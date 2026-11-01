@@ -84,6 +84,7 @@ class Challenge:
     lemma: str | None = None                          # fill the gap: the dictionary form
     skip_rating: fsrs.Rating | None = None            # flashcard: what "Skip" counts as
     confidence: Confidence | None = None              # flashcard: how sure the learner felt
+    translation: str | None = None                    # dictation: shown after a right answer
 
 
 @dataclass
@@ -272,7 +273,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
         case kb.I_WAS_RIGHT:
             interval = await _record(user, review_session, fsrs.Rating.Good)
-            result = _result_line("✋ Counted as correct", interval)
+            result = _result_line(_with_translation(challenge, "✋ Counted as correct"), interval)
             html, keyboard = await _next_screen(context, user, result)
 
         case _:
@@ -308,7 +309,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         html, keyboard = await _mistake_screen(user, review_session, f"You wrote: {escape(answer)}")
     else:
         interval = await _record(user, review_session, result.rating)
-        line = _verdict_line(result.verdict, challenge.expected)
+        line = _with_translation(challenge, _verdict_line(result.verdict, challenge.expected))
         html, keyboard = await _next_screen(context, user, _result_line(line, interval))
 
     await _send(update.message, review_session, html, keyboard)
@@ -340,6 +341,11 @@ def _result_line(label: str, interval: timedelta | None) -> str:
     if interval is None:
         return f"<i>{label}</i>"
     return f"<i>{label} · next in {scheduler.format_interval(interval)}</i>"
+
+
+def _with_translation(challenge: Challenge, line: str) -> str:
+    """Dictation never shows the meaning, so a right answer ends with it."""
+    return f"{line} · {escape(challenge.translation)}" if challenge.translation else line
 
 
 def _verdict_line(verdict: Verdict, expected: str) -> str:
@@ -554,6 +560,7 @@ def _question(
 
         case QuizMode.DICTATION:
             challenge.expected = data.lemma
+            challenge.translation = short_translation(data.translation)
             return "🎧 Type the word you hear.", kb.typing_keyboard(card.id), challenge
 
         case QuizMode.TYPING:

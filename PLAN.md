@@ -70,6 +70,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Confidence check** — flashcards swap "Show answer" for 😎 Sure / 🤔 Maybe / 🤷 No idea, which also reveal the answer, so it adds no extra tap. Logged per answer; a confident mistake gets a note, and /stats shows how often "sure" was right. Doesn't affect scheduling.
 - [x] **/suggest** — pick a CEFR level, get 15 words you don't have, previewed like a bundle. Both languages use KELLY lists. The Greek one has no direct download (CLARIN:EL), so it's a file in `data/`; without it, Greek levels are estimated from a subtitle frequency list counted per dictionary word and cut into KELLY-sized levels.
 - [x] **Instructions in your language** — onboarding and /settings ask for your own language first, then which to study (without your own). /start, /info, /suggest, the /bundle and /suggest previews, the command menu and all buttons are in that language: English or Russian. Other bot messages are still English. Each language is one file in `locales/`: adding a file adds the language.
+- [x] **Translation after dictation** — a right answer in 🎧 Dictation ends with the word's translation, since the mode never shows its meaning.
 
 ### Sources checked and rejected
 

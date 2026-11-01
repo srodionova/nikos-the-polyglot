@@ -8,8 +8,6 @@ used as is, so words can be added by their English translation.
 """
 
 import argparse
-import gzip
-import json
 import shutil
 import sqlite3
 import sys
@@ -51,21 +49,24 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     language = STUDY_LANGUAGES[args.language]
-    source = download(language, refresh=args.refresh)
+    sources = download(language, refresh=args.refresh)
     output = dictionary_path(language.code)
 
-    stats = build(language, source, output)
+    stats = build(language, sources, output)
     print(f"Built {output}: {stats['entries']} entries, {stats['forms']} forms")
 
     if language.translations_url is not None:
         _fetch(language.translations_url, translations_path(language.code), args.refresh)
 
 
-def download(language: LanguageProfile, refresh: bool = False) -> Path:
-    if language.kaikki_url is None:
+def download(language: LanguageProfile, refresh: bool = False) -> dict[str, Path]:
+    if not language.dictionary_sources:
         sys.exit(f"No dictionary source configured for {language.name}")
 
-    return _fetch(language.kaikki_url, Path(settings.dictionary_dir) / f"kaikki-{language.code}.jsonl.gz", refresh)
+    return {
+        name: _fetch(url, Path(settings.dictionary_dir) / f"{name}-{language.code}.jsonl.gz", refresh)
+        for name, url in language.dictionary_sources.items()
+    }
 
 
 def _fetch(url: str, target: Path, refresh: bool) -> Path:
@@ -84,8 +85,9 @@ def _fetch(url: str, target: Path, refresh: bool) -> Path:
     return target
 
 
-def build(language: LanguageProfile, source: Path, output: Path) -> dict[str, int]:
-    """Parse the JSONL source and write a fresh SQLite dictionary to `output`."""
+def build(language: LanguageProfile, sources: dict[str, Path], output: Path) -> dict[str, int]:
+    """Parse the JSONL sources (named as in language.dictionary_sources) and write a fresh SQLite
+    dictionary to `output`."""
 
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".building")
@@ -99,28 +101,29 @@ def build(language: LanguageProfile, source: Path, output: Path) -> dict[str, in
     # (form, lemma, kaikki pos, description) from entries like έγραψα -> γράφω
     pointers: list[tuple[str, str, str, str]] = []
 
-    with gzip.open(source, "rt", encoding="utf-8") as lines:
-        for line in lines:
-            entry = json.loads(line)
-            card = language.card_from_wiktionary(entry)
+    for entry in language.dictionary_entries(sources):
+        card = language.card_from_wiktionary(entry)
 
-            if card is None:
-                pointers.extend(_pointer_rows(entry))
-                continue
+        if card is None:
+            pointers.extend(_pointer_rows(entry))
+            continue
 
-            sense_count = sum(1 for sense in entry.get("senses", []) if sense.get("glosses"))
-            entry_id = connection.execute(
-                "INSERT INTO entries (lemma, pos, sense_count, card) VALUES (?, ?, ?, ?)",
-                (card.lemma, card.part_of_speech.value, sense_count, card.model_dump_json()),
-            ).lastrowid
-            headwords.setdefault(card.lemma, []).append((entry_id, entry.get("pos")))
+        sense_count = sum(1 for sense in entry.get("senses", []) if sense.get("glosses"))
+        entry_id = connection.execute(
+            "INSERT INTO entries (lemma, pos, sense_count, card) VALUES (?, ?, ?, ?)",
+            (card.lemma, card.part_of_speech.value, sense_count, card.model_dump_json()),
+        ).lastrowid
+        headwords.setdefault(card.lemma, []).append((entry_id, entry.get("pos")))
 
-            # Lemma row first, so a table form identical to the lemma is ignored
-            connection.executemany(
-                "INSERT OR IGNORE INTO forms (key, entry_id, form, description, is_lemma) VALUES (?, ?, ?, ?, ?)",
-                [(normalize(card.lemma), entry_id, card.lemma, None, 1)]
-                + [(normalize(form), entry_id, form, _describe(tags), 0) for form, tags in _table_forms(entry)],
-            )
+        # Lemma row first, so a table form identical to the lemma is ignored
+        connection.executemany(
+            "INSERT OR IGNORE INTO forms (key, entry_id, form, description, is_lemma) VALUES (?, ?, ?, ?, ?)",
+            [(normalize(card.lemma), entry_id, card.lemma, None, 1)]
+            + [
+                (normalize(form), entry_id, form, _describe(tags), 0)
+                for form, tags in language.wiktionary_forms(entry)
+            ],
+        )
 
     # Inflected-form entries carry Wiktionary's own descriptions; they win over generated ones.
     # A form can have several (δρόμοι: nominative plural, vocative plural); keep the first, most common one.
@@ -149,7 +152,7 @@ def build(language: LanguageProfile, source: Path, output: Path) -> dict[str, in
         "INSERT INTO meta (key, value) VALUES (?, ?)",
         [
             ("language", language.code),
-            ("source", language.kaikki_url or str(source)),
+            ("source", " + ".join(language.dictionary_sources.values()) or ", ".join(map(str, sources.values()))),
             ("built_at", datetime.now(timezone.utc).isoformat(timespec="seconds")),
         ],
     )
@@ -175,16 +178,6 @@ def _pointer_rows(entry: dict) -> list[tuple[str, str, str, str]]:
             description = gloss.rsplit(" of ", 1)[0] if " of " in gloss else gloss
             rows.append((entry["word"], target["word"], entry.get("pos"), description))
     return rows
-
-
-def _table_forms(entry: dict) -> list[tuple[str, list[str]]]:
-    """(form, tags) for every cell of the entry's conjugation/declension table."""
-    return [
-        (form["form"], form.get("tags", []))
-        for form in entry.get("forms", [])
-        if form.get("source") in ("conjugation", "declension")
-        and not {"table-tags", "inflection-template"} & set(form.get("tags", []))
-    ]
 
 
 def _describe(tags: list[str]) -> str | None:

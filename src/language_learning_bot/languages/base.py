@@ -1,11 +1,16 @@
+import gzip
+import json
 import unicodedata
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from dataclasses import dataclass
 from html import escape
+from pathlib import Path
 
 from pydantic import BaseModel
 
 from language_learning_bot.services.cards.models import CardData
+from language_learning_bot.services.dictionary.normalize import normalize
 
 
 @dataclass(frozen=True)
@@ -48,8 +53,13 @@ class LanguageProfile(ABC):
     name: str
     flag: str
 
-    # Wiktionary extract (kaikki.org JSONL) used to build the offline dictionary
-    kaikki_url: str | None = None
+    # Wiktionary extracts (kaikki.org JSONL.gz) the offline dictionary is built from, by name
+    dictionary_sources: dict[str, str] = {}
+    # Language of the translations in the offline dictionary (a NATIVE_LANGUAGES code)
+    dictionary_translation_language: str = "en"
+    # For /info: (inflected form, its dictionary form) and (a translation, the word it finds)
+    form_example: tuple[str, str] = ("", "")
+    translation_example: tuple[str, str] = ("", "")
     # WikDict English -> study language dictionary (SQLite), for adding words by their translation
     translations_url: str | None = None
 
@@ -64,6 +74,25 @@ class LanguageProfile(ABC):
     def card_from_wiktionary(self, entry: dict) -> CardData | None:
         """Convert one kaikki.org entry to a card; None if it isn't a headword (e.g. an inflected form)."""
         raise NotImplementedError(f"No dictionary support for {self.name}")
+
+    def dictionary_entries(self, sources: dict[str, Path]) -> Iterator[dict]:
+        """Entries to build the dictionary from (see dictionary_sources); by default every line of each source."""
+        for path in sources.values():
+            yield from read_jsonl(path)
+
+    def sound_key(self, text: str) -> str:
+        """Typo-matching key: spellings that sound the same get the same key. By default just
+        lowercase without accents."""
+        return normalize(text)
+
+    def wiktionary_forms(self, entry: dict) -> list[tuple[str, list[str]]]:
+        """(form, tags) an entry can be found by besides its lemma; by default its inflection table."""
+        return [
+            (form["form"], form.get("tags", []))
+            for form in entry.get("forms", [])
+            if form.get("source") in ("conjugation", "declension")
+            and not {"table-tags", "inflection-template"} & set(form.get("tags", []))
+        ]
 
     def editable_fields(self, card: CardData) -> list[EditableField]:
         """Parts of the card the user can change by hand."""
@@ -112,6 +141,10 @@ class LanguageProfile(ABC):
         """Part of speech as shown next to the word, e.g. "noun, f." where gender matters."""
         return card.part_of_speech.value
 
+    def pronunciation(self, card: CardData) -> str | None:
+        """Transcription shown next to the word, e.g. /ɡəʊ/; None where spelling is enough."""
+        return None
+
     def answer_forms(self, card: CardData) -> str | None:
         """One compact line of the forms worth memorizing, for the back of a review card."""
         return None
@@ -124,6 +157,9 @@ class LanguageProfile(ABC):
         (Not a quote block: Telegram draws those in a smaller font, so the answer got skipped.)
         """
         word = f"<b>{mark_stress(self.headword(card))}</b>"
+        ipa = self.pronunciation(card)
+        if ipa:
+            word += f" {escape(ipa, quote=False)}"
         meaning = escape(card.translation, quote=False)
         pos = f"<i>{escape(self.pos_label(card))}</i>"
 
@@ -140,8 +176,9 @@ class LanguageProfile(ABC):
             lines += [
                 "",
                 f"💬 <i>{highlight(example.text, example.word_form)}</i>",
-                f"      ↳ {escape(example.translation, quote=False)}",
             ]
+            if example.translation:
+                lines.append(f"      ↳ {escape(example.translation, quote=False)}")
 
         if card.notes:
             lines += ["", f"💡 {escape(card.notes, quote=False)}"]
@@ -179,3 +216,10 @@ def highlight(text: str, word_form: str) -> str:
 
     end = start + len(word_form)
     return f"{escape(text[:start], quote=False)}<b>{escape(word_form, quote=False)}</b>{escape(text[end:], quote=False)}"
+
+
+def read_jsonl(path: Path) -> Iterator[dict]:
+    """Entries of a kaikki.org .jsonl.gz file."""
+    with gzip.open(path, "rt", encoding="utf-8") as lines:
+        for line in lines:
+            yield json.loads(line)

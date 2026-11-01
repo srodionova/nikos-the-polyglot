@@ -109,10 +109,10 @@ def store(tmp_path_factory) -> DictionaryStore:
             file.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     output = directory / "dictionary-el.db"
-    stats = build(greek, source, output)
+    stats = build(greek, {"kaikki": source}, output)
     assert stats["entries"] == 5  # γράφω, δρόμος, καλός, καλά, Ελλάδα; forms and letters skipped
 
-    return DictionaryStore(output)
+    return DictionaryStore(output, greek.sound_key)
 
 
 def test_normalize_ignores_case_accents_and_final_sigma():

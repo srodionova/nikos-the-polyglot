@@ -27,5 +27,7 @@ def study_language_keyboard() -> InlineKeyboardMarkup:
     return _language_keyboard(STUDY_LANGUAGES, STUDY_PREFIX)
 
 
-def native_language_keyboard() -> InlineKeyboardMarkup:
-    return _language_keyboard(NATIVE_LANGUAGES, NATIVE_PREFIX)
+def native_language_keyboard(study_language: str | None = None) -> InlineKeyboardMarkup:
+    """Translation languages, without the one being studied."""
+    languages = {code: language for code, language in NATIVE_LANGUAGES.items() if code != study_language}
+    return _language_keyboard(languages, NATIVE_PREFIX)

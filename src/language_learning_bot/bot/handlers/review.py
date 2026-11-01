@@ -465,8 +465,9 @@ def _question(
             gapped = (
                 escape(example.text[:start]) + "＿＿＿" + escape(example.text[start + len(example.word_form):])
             )
+            hint = f"\n     <i>{escape(example.translation)}</i>" if example.translation else ""
             question = (
-                f"📝 {gapped}\n     <i>{escape(example.translation)}</i>\n\n"
+                f"📝 {gapped}{hint}\n\n"
                 f"Missing: <b>{escape(short_translation(data.translation))}</b> · {pos}\n"
                 "✍️ Type the missing word."
             )

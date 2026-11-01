@@ -9,6 +9,7 @@ Schema:
 
 import sqlite3
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from rapidfuzz import process
 from rapidfuzz.distance import OSA
 
 from language_learning_bot.services.cards.models import CardData
-from language_learning_bot.services.dictionary.normalize import normalize, sound_key
+from language_learning_bot.services.dictionary.normalize import normalize
 
 SCHEMA = """
 CREATE TABLE entries (
@@ -60,9 +61,11 @@ def max_typos(sound: str) -> int:
 
 class DictionaryStore:
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, sound_key: Callable[[str], str] = normalize):
+        """`sound_key`: the language's spelling-to-sound key for typo matching (see LanguageProfile.sound_key)."""
         if not path.exists():
             raise FileNotFoundError(path)
+        self._sound_key = sound_key
 
         # Read-only; lookups run in a worker thread
         self._connection = sqlite3.connect(
@@ -116,7 +119,7 @@ class DictionaryStore:
         1-2 more differences (γαρφω -> γράφω; swapped letters count as one). Ties go to
         fewer letter differences, then dictionary forms, then words with more meanings.
         """
-        sound = sound_key(text)
+        sound = self._sound_key(text)
         typed = normalize(text)
         if not sound:
             return []

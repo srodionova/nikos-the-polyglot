@@ -6,15 +6,21 @@ from telegram.ext import CommandHandler, ContextTypes
 
 from language_learning_bot.bot.handlers.add_word import FALLBACK_KEY
 from language_learning_bot.config import settings
+from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.languages import STUDY_LANGUAGES
+from language_learning_bot.languages.base import LanguageProfile
+from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.review.modes import FILL_GAP_FROM_DAYS, TYPING_FROM_DAYS
 
 
-def info_text(ask_ai: bool) -> str:
+def info_text(language: LanguageProfile, ask_ai: bool) -> str:
+    form, lemma = language.form_example
+    translation, word = language.translation_example
     adding = [
         "➕ <b>Adding words</b>",
-        "Send me any word, in any form: <i>έγραψα</i> finds <b>γράφω</b>. "
-        "Accents and small typos are fine. You can also type it in English: <i>sea</i> → <b>θάλασσα</b>.",
-        "You get a card with the translation, grammar (verb tenses, noun article, adjective forms) and "
+        f"Send me any word, in any form: <i>{form}</i> finds <b>{lemma}</b>. Small typos are fine. "
+        f"You can also type its translation: <i>{translation}</i> → <b>{word}</b>.",
+        "You get a card with the translation, grammar (verb tenses and other forms worth learning) and "
         "examples. Check it, edit it if needed, and save.",
     ]
     if ask_ai:
@@ -30,7 +36,7 @@ def info_text(ask_ai: bool) -> str:
         "",
         "🔁 <b>Reviewing</b> · /review",
         "Words come back just before you'd forget them (spaced repetition), in both directions: "
-        "Greek → translation and translation → Greek.",
+        f"{language.name} → translation and translation → {language.name}.",
         "New words start as flashcards, then multiple choice. As you remember a word longer, it gets "
         f"harder: fill it into a sentence (once it sticks for ~{FILL_GAP_FROM_DAYS} days), then type it "
         f"from memory (~{TYPING_FROM_DAYS} days).",
@@ -51,8 +57,13 @@ def info_text(ask_ai: bool) -> str:
 
 
 async def info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    async with SessionLocal() as session:
+        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+    # Before /start: the first language on offer
+    language = STUDY_LANGUAGES[user.study_language] if user else next(iter(STUDY_LANGUAGES.values()))
+
     ask_ai = context.bot_data.get(FALLBACK_KEY) is not None
-    await update.message.reply_text(info_text(ask_ai), parse_mode=ParseMode.HTML)
+    await update.message.reply_text(info_text(language, ask_ai), parse_mode=ParseMode.HTML)
 
 
 handlers = [

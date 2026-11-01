@@ -1,6 +1,7 @@
 # Language Learning Bot
 
-Telegram bot for memorizing foreign-language words with flashcards and spaced repetition. See [PLAN.md](PLAN.md) for the roadmap.
+Telegram bot for memorizing foreign-language words with flashcards and spaced repetition:
+Greek (translations in English) and English (translations in Russian). See [PLAN.md](PLAN.md) for the roadmap.
 
 ## Setup
 
@@ -22,18 +23,20 @@ Telegram bot for memorizing foreign-language words with flashcards and spaced re
    CARD_TIMEOUT_SECONDS=120
    ```
 
-   By default cards come from an offline dictionary built from English Wiktionary
-   (translations are English only); for words it doesn't have, the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the
-   Claude Agent SDK, which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set).
+   By default cards come from an offline dictionary built from Wiktionary; for words it doesn't have,
+   the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the Claude Agent SDK,
+   which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set).
 
-3. Build the offline dictionary (downloads ~25 MB of Wiktionary data from kaikki.org, takes ~15 s,
-   plus a 12 MB English–Greek dictionary from WikDict so you can also add words by typing them in English):
+3. Build the offline dictionary for each language you want to study:
 
    ```
-   uv run import-dictionary el
+   uv run import-dictionary el   # Greek: ~25 MB download, ~15 s
+   uv run import-dictionary en   # English: ~550 MB download (English Wiktionary is big), ~1 min
    ```
 
-   Re-run with `--refresh` to pick up newer Wiktionary data.
+   Each also downloads a WikDict dictionary (12–20 MB) so words can be added by typing their
+   translation (English for Greek, Russian for English). Re-run with `--refresh` to pick up newer data.
+   The bot starts with whichever dictionaries are built.
 
 4. Run the bot:
 
@@ -93,5 +96,7 @@ Dictionary data comes from [Wiktionary](https://en.wiktionary.org/) (CC BY-SA 4.
 via the machine-readable extracts at [kaikki.org](https://kaikki.org/) (Wiktextract).
 Verb forms missing from Wiktionary and broken or missing adjective tables are generated with
 [modern-greek-inflexion](https://github.com/PicusZeus/modern-greek-inflexion) (MIT) when the
-dictionary is built. Words typed in English are translated with the [WikDict](https://www.wikdict.com/)
-English–Greek dictionary (CC BY-SA, built from Wiktionary's translation tables).
+dictionary is built. English cards combine Russian Wiktionary (Russian meanings and translated examples)
+with English Wiktionary (forms, pronunciation, more examples). Words typed as a translation are looked up in
+[WikDict](https://www.wikdict.com/)'s English–Greek and Russian–English dictionaries (CC BY-SA, built from
+Wiktionary's translation tables).

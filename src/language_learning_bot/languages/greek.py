@@ -14,8 +14,10 @@ from language_learning_bot.languages.base import (
     NativeLanguage,
     highlight,
 )
+from language_learning_bot.languages.wiktionary import is_form_entry
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData, Example
+from language_learning_bot.services.dictionary import normalize
 
 # Quotes don't need escaping in Telegram HTML text, and escaping them looks noisy
 escape = partial(html_escape, quote=False)
@@ -84,15 +86,21 @@ class Greek(LanguageProfile):
     code = "el"
     name = "Greek"
     flag = "🇬🇷"
-    kaikki_url = "https://kaikki.org/dictionary/Greek/kaikki.org-dictionary-Greek.jsonl.gz"
+    dictionary_sources = {"kaikki": "https://kaikki.org/dictionary/Greek/kaikki.org-dictionary-Greek.jsonl.gz"}
     translations_url = "https://download.wikdict.com/dictionaries/sqlite/2/en-el.sqlite3"
+    form_example = ("έγραψα", "γράφω")
+    translation_example = ("sea", "θάλασσα")
 
     def is_written_in(self, text: str) -> bool:
         # Greek and Coptic, Greek Extended
         return any("\u0370" <= char <= "\u03ff" or "\u1f00" <= char <= "\u1fff" for char in text)
 
+    def sound_key(self, text: str) -> str:
+        # ι/η/υ/ει/οι, ο/ω, ε/αι and doubled consonants sound the same
+        return normalize.sound_key(text)
+
     def card_from_wiktionary(self, entry: dict) -> CardData | None:
-        if greek_wiktionary.is_form_entry(entry):
+        if is_form_entry(entry):
             return None
         return greek_wiktionary.card_from_entry(entry)
 

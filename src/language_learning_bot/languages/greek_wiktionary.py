@@ -13,6 +13,7 @@ Inflected forms have their own entries whose senses carry "form_of" (e.g. έγρ
 import unicodedata
 
 from language_learning_bot.languages import greek_inflexion
+from language_learning_bot.languages.wiktionary import bold_form, is_pointer_sense
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData, Example
 
@@ -39,7 +40,6 @@ ARTICLES = {
     "neuter": ("το", "του", "τα"),
 }
 
-NON_HEADWORD_TAGS = {"form-of", "alt-of"}
 # Prefer standard forms over these when a table lists several
 DISPREFERRED_TAGS = {"rare", "archaic", "dated", "obsolete", "colloquial", "dialectal"}
 
@@ -50,12 +50,6 @@ LONG_GLOSS = 60
 MAX_EXAMPLES = 2
 
 
-def is_form_entry(entry: dict) -> bool:
-    """True if every sense just points to another word (an inflected or alternative form)."""
-    senses = entry.get("senses", [])
-    return bool(senses) and all(_is_pointer_sense(sense) for sense in senses)
-
-
 def card_from_entry(entry: dict) -> CardData | None:
     part_of_speech = POS_MAP.get(entry.get("pos"))
     if part_of_speech is None:
@@ -63,7 +57,7 @@ def card_from_entry(entry: dict) -> CardData | None:
 
     senses = [
         sense for sense in entry.get("senses", [])
-        if sense.get("glosses") and not _is_pointer_sense(sense)
+        if sense.get("glosses") and not is_pointer_sense(sense)
     ]
     if not senses:
         return None
@@ -87,14 +81,6 @@ def card_from_entry(entry: dict) -> CardData | None:
         translation=_translation(senses),
         forms=card_forms,
         examples=_examples(senses),
-    )
-
-
-def _is_pointer_sense(sense: dict) -> bool:
-    return bool(
-        NON_HEADWORD_TAGS & set(sense.get("tags", []))
-        or sense.get("form_of")
-        or sense.get("alt_of")
     )
 
 
@@ -412,12 +398,7 @@ def _examples(senses: list[dict]) -> list[Example]:
             if not text or not translation or len(text) > 150:
                 continue
 
-            word_form = ""
-            offsets = example.get("bold_text_offsets")
-            if offsets:
-                start, end = offsets[0]
-                word_form = text[start:end]
-
+            word_form = bold_form(text, example.get("bold_text_offsets"))
             examples.append(Example(text=text, translation=translation, word_form=word_form))
             if len(examples) == MAX_EXAMPLES:
                 return examples

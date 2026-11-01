@@ -2,14 +2,12 @@
 
 import asyncio
 
+from language_learning_bot.languages import NATIVE_LANGUAGES
 from language_learning_bot.languages.base import InvalidInput, LanguageProfile, NativeLanguage
-from language_learning_bot.services.cards.generator import CardGenerationError, Lookup
+from language_learning_bot.services.cards.generator import Lookup
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.store import DictionaryStore, Match
 from language_learning_bot.services.dictionary.translations import TranslationIndex
-
-# Dictionaries are built from English Wiktionary
-DICTIONARY_LANGUAGE = "en"
 
 # Cards offered for a word typed in English
 MAX_TRANSLATIONS = 5
@@ -40,10 +38,12 @@ class DictionaryCardGenerator:
 
         store = self.dictionaries.get(language.code)
         if store is None:
-            raise CardGenerationError(f"No dictionary installed for {language.name}")
+            raise InvalidInput(
+                f"The {language.name} dictionary isn't installed yet: uv run import-dictionary {language.code}"
+            )
 
         if not language.is_written_in(text):
-            return await self._lookup_english(store, text, language, native)
+            return await self._lookup_translation(store, text, language, native)
 
         # SQLite calls are blocking; keep them off the event loop
         matches = await asyncio.to_thread(store.lookup, text)
@@ -57,22 +57,23 @@ class DictionaryCardGenerator:
             suggestions = await asyncio.to_thread(store.suggest, text)
             raise InvalidInput(f"I couldn't find «{text}» in the dictionary.", suggestions)
 
-        return Lookup([_with_notes(match, native) for match in matches], notice)
+        return Lookup([_with_notes(match, language, native) for match in matches], notice)
 
 
-    async def _lookup_english(
+    async def _lookup_translation(
         self,
         store: DictionaryStore,
         text: str,
         language: LanguageProfile,
         native: NativeLanguage,
     ) -> Lookup:
-        """Cards for the words WikDict gives as translations of the English `text`, best first."""
+        """Cards for the words WikDict gives as translations of `text` (e.g. English input
+        for Greek, Russian input for English), best first."""
 
         index = self.translations.get(language.code)
         if index is None:
             raise InvalidInput(
-                f"To add words in English, download the English–{language.name} dictionary: "
+                f"To add {language.name} words by their translation, download the translation dictionary: "
                 f"uv run import-dictionary {language.code}"
             )
 
@@ -84,7 +85,7 @@ class DictionaryCardGenerator:
             matches = await asyncio.to_thread(store.lookup, word)
             match = next((match for match in matches if match.is_lemma and match.form == word), None)
             if match is not None and match.card.lemma not in {card.lemma for card in cards}:
-                cards.append(_with_notes(match, native))
+                cards.append(_with_notes(match, language, native))
             if len(cards) == MAX_TRANSLATIONS:
                 break
 
@@ -96,7 +97,7 @@ class DictionaryCardGenerator:
         return Lookup(cards, f"🔎 {language.name} {noun} for «{text}»")
 
 
-def _with_notes(match: Match, native: NativeLanguage) -> CardData:
+def _with_notes(match: Match, language: LanguageProfile, native: NativeLanguage) -> CardData:
     card = match.card
     notes = []
 
@@ -104,8 +105,9 @@ def _with_notes(match: Match, native: NativeLanguage) -> CardData:
         what = match.description or "a form"
         notes.append(f"{match.form} — {what} of {card.lemma}")
 
-    if native.code != DICTIONARY_LANGUAGE:
-        notes.append("Translation is in English: the dictionary only has English translations.")
+    if native.code != language.dictionary_translation_language:
+        name = NATIVE_LANGUAGES[language.dictionary_translation_language].name
+        notes.append(f"Translation is in {name}: the dictionary only has {name} translations.")
 
     if not notes:
         return card

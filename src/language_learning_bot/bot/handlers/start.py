@@ -81,7 +81,7 @@ async def choose_study_language(update: Update, context: ContextTypes.DEFAULT_TY
 
     await query.edit_message_text(
         f"Learning: {STUDY_LANGUAGES[code].label}\n\nWhich language should translations be in?",
-        reply_markup=native_language_keyboard(),
+        reply_markup=native_language_keyboard(study_language=code),
     )
 
 
@@ -100,7 +100,17 @@ async def choose_native_language(update: Update, context: ContextTypes.DEFAULT_T
             username=query.from_user.username,
             first_name=query.from_user.first_name,
         )
-        user = await repo.update(user, native_language=code)
+        same_language = user.study_language == code
+        if not same_language:
+            user = await repo.update(user, native_language=code)
+
+    if same_language:
+        # A keyboard from before the study language changed
+        await query.edit_message_text(
+            "Translations can't be in the language you're learning. Which language should they be in?",
+            reply_markup=native_language_keyboard(study_language=code),
+        )
+        return
 
     if not user.is_onboarded:
         # Old keyboard tapped out of order: restart from the study language

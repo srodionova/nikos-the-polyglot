@@ -1,3 +1,5 @@
+import logging
+
 from telegram import BotCommand
 from telegram.ext import Application
 
@@ -10,6 +12,8 @@ from language_learning_bot.services.dictionary.generator import DictionaryCardGe
 from language_learning_bot.services.dictionary.importer import dictionary_path, translations_path
 from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
+
+logger = logging.getLogger(__name__)
 
 
 async def _on_startup(application: Application) -> None:
@@ -74,11 +78,14 @@ def _card_generator() -> CardGenerator:
             dictionaries = {}
             for code in STUDY_LANGUAGES:
                 path = dictionary_path(code)
-                if not path.exists():
-                    raise RuntimeError(
-                        f"Dictionary for '{code}' not found at {path}. Build it with: uv run import-dictionary {code}"
-                    )
-                dictionaries[code] = DictionaryStore(path)
+                if path.exists():
+                    dictionaries[code] = DictionaryStore(path, STUDY_LANGUAGES[code].sound_key)
+                else:
+                    # Learners of this language get the same hint when they add a word
+                    logger.warning("No dictionary for '%s' at %s. Build it with: uv run import-dictionary %s",
+                                   code, path, code)
+            if not dictionaries:
+                raise RuntimeError("No dictionaries found. Build one with: uv run import-dictionary el")
             # Optional: without it, words typed in English get a hint to download it
             translations = {
                 code: TranslationIndex(translations_path(code))

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from language_learning_bot.bot.keyboards.settings import native_language_keyboard
+from language_learning_bot.bot.keyboards.settings import study_language_keyboard
 from language_learning_bot.languages import NATIVE_LANGUAGES
 from language_learning_bot.languages.english import English, EnglishCardResponse
 from language_learning_bot.models.word import PartOfSpeech
@@ -155,9 +155,9 @@ def test_script_check():
     assert not english.is_written_in("собака")
 
 
-def test_translation_language_excludes_the_studied_one():
-    keyboard = native_language_keyboard(study_language="en")
-    assert [button.text for row in keyboard.inline_keyboard for button in row] == ["🇷🇺 Russian"]
+def test_study_languages_exclude_your_own():
+    keyboard = study_language_keyboard(native_language="en")
+    assert [button.text for row in keyboard.inline_keyboard for button in row] == ["🇬🇷 Greek"]
 
 
 def test_edit_verb_forms():

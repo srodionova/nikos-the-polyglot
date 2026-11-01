@@ -20,6 +20,8 @@ class Settings:
     # (the 1-10 minute steps after "Again") may be shown so a session doesn't stall
     new_cards_per_day: int = int(os.getenv("NEW_CARDS_PER_DAY", "20"))
     learn_ahead_minutes: int = int(os.getenv("LEARN_AHEAD_MINUTES", "20"))
+    # Answers in one /review session; if more words are due, the bot offers another batch
+    review_session_size: int = int(os.getenv("REVIEW_SESSION_SIZE", "50"))
 
     # Card generation with the Claude Agent SDK (CARD_SOURCE=agent)
     card_model: str = os.getenv("CARD_MODEL", "claude-opus-5-5")

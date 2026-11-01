@@ -227,6 +227,41 @@ async def test_cards_in_order_words_were_added(sessionmaker, context):
     assert "<b>δεύτερο</b>" in screen(query)
 
 
+async def finish_card(context) -> MagicMock:
+    return await tap(context, kb.SKIP, challenge(context).card_id)
+
+
+async def test_session_stops_at_the_limit_and_offers_the_next_batch(sessionmaker, context, monkeypatch):
+    monkeypatch.setattr(review.settings, "review_session_size", 2)
+    await add_words(sessionmaker, "γράφω", "τρώω", "πίνω", "παίζω", "τρέχω")
+
+    assert "2 left" in await start_review(context)  # the session's size, not all 5
+    await finish_card(context)
+    query = await finish_card(context)
+
+    assert "Good session" in screen(query)
+    assert "3 more words are waiting" in screen(query)
+    assert buttons(query) == ["▶️ Next 2"]
+    assert review.SESSION_KEY not in context.user_data
+
+    query = await tap(context, kb.MORE)
+
+    assert "2 left" in screen(query)
+    assert review.SESSION_KEY in context.user_data
+
+
+async def test_session_that_ends_exactly_at_the_limit_offers_nothing_more(sessionmaker, context, monkeypatch):
+    monkeypatch.setattr(review.settings, "review_session_size", 2)
+    await add_words(sessionmaker, "γράφω", "τρώω")
+
+    await start_review(context)
+    await finish_card(context)
+    query = await finish_card(context)
+
+    assert "All done" in screen(query)
+    assert buttons(query) == []
+
+
 async def test_stale_button_is_rejected(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)

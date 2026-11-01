@@ -28,6 +28,7 @@ from telegram.ext import (
 )
 
 from language_learning_bot.bot.keyboards import review as kb
+from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
@@ -180,6 +181,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.answer()
         context.user_data.pop(SESSION_KEY, None)
         await query.edit_message_text(_summary(review_session, None, stopped=True), parse_mode=ParseMode.HTML)
+        return
+
+    if action == kb.MORE:
+        await query.answer()
+        await _end_previous_session(context)
+        next_session = ReviewSession(chat_id=query.message.chat_id, message_id=query.message.message_id)
+        context.user_data[SESSION_KEY] = next_session
+        html, keyboard = await _next_screen(context, await _load_user(query.from_user.id))
+        await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
 
     challenge = review_session.challenge if review_session else None
@@ -377,6 +387,15 @@ async def _next_screen(
         html = _summary(review_session, queue.next_available, stopped=False)
         return (f"{result_line}\n\n{html}" if result_line else html), None
 
+    left_in_session = settings.review_session_size - review_session.reviewed
+    if left_in_session <= 0:
+        context.user_data.pop(SESSION_KEY, None)
+        # Cards shown early aren't really waiting: they come back on their own in a few minutes
+        waiting = 0 if queue.early else len(queue.cards)
+        html = _summary(review_session, None, stopped=False, waiting=waiting)
+        keyboard = kb.next_batch_keyboard(min(waiting, settings.review_session_size)) if waiting else None
+        return (f"{result_line}\n\n{html}" if result_line else html), keyboard
+
     card = queue.cards[0]
     question, keyboard, challenge = _question(language, card, cards, now)
     review_session.challenge = challenge
@@ -388,7 +407,8 @@ async def _next_screen(
         lines.append("<i>⏩ Nothing else is due, so this one comes back early.</i>")
     if lines:
         lines.append("")
-    lines += [_direction_label(user, card), "", question, "", f"<i>{len(queue.cards)} left</i>"]
+    left = min(len(queue.cards), left_in_session)
+    lines += [_direction_label(user, card), "", question, "", f"<i>{left} left</i>"]
 
     return "\n".join(lines), keyboard
 
@@ -576,7 +596,13 @@ def _direction_label(user: User, card: ReviewCard) -> str:
     return f"{study} → {native}"
 
 
-def _summary(review_session: ReviewSession | None, next_available: datetime | None, stopped: bool) -> str:
+def _summary(
+    review_session: ReviewSession | None,
+    next_available: datetime | None,
+    stopped: bool,
+    waiting: int = 0,
+) -> str:
+    """`waiting`: due words left after a full session."""
     if review_session is not None and review_session.practice is not None:
         return _practice_summary(review_session, stopped)
 
@@ -587,6 +613,8 @@ def _summary(review_session: ReviewSession | None, next_available: datetime | No
         title = "✅ Nothing to review right now."
     elif stopped:
         title = "⏹ Session stopped."
+    elif waiting:
+        title = "☕ Good session!"
     else:
         title = "🎉 All done for now!"
 
@@ -595,6 +623,8 @@ def _summary(review_session: ReviewSession | None, next_available: datetime | No
         lines.append(f"Reviewed: {reviewed}" + (f" · again: {again}" if again else ""))
     if next_available is not None:
         lines.append(f"Next card in {scheduler.format_interval(next_available - utcnow())}.")
+    if waiting:
+        lines.append(f"{waiting} more {'word is' if waiting == 1 else 'words are'} waiting.")
     if stopped:
         lines.append("Send /review to continue.")
 

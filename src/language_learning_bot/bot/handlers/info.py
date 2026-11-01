@@ -42,6 +42,7 @@ def info_text(language: LanguageProfile, ask_ai: bool) -> str:
         f"harder: fill it into a sentence (once it sticks for ~{FILL_GAP_FROM_DAYS} days), then type it "
         f"from memory (~{TYPING_FROM_DAYS} days).",
         f"Up to {settings.new_cards_per_day} new words a day; each word's two directions are never asked on the same day.",
+        f"A session stops after {settings.review_session_size} words; if more are waiting, tap ▶️ Next for another batch.",
         "",
         "🏋️ <b>Practice</b> · /practice",
         "Quiz yourself on random words in any mode, as often as you like. It doesn't change your schedule.",

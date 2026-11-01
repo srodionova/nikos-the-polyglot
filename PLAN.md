@@ -59,6 +59,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **/bundle <topic>** — "top 50 slang words", "kitchen": the AI picks the words (one call, translation and
   example for the topic's meaning), the offline dictionary adds forms/IPA. Preview, then "Add N new" (words
   already saved are marked ✓ and skipped); the daily new-card limit spreads them over days.
+- [x] **Shorter review sessions** — a /review session stops after 50 answers (`REVIEW_SESSION_SIZE`); if more words are due, the summary offers "▶️ Next N" for another batch.
 
 ### Sources checked and rejected
 

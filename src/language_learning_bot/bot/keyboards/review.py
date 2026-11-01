@@ -17,6 +17,7 @@ DONT_KNOW = "idk"      # any quiz mode: give up, counts as Again
 NEXT = "next"          # after a wrong answer: accept Again and continue
 I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
 STOP = "stop"
+MORE = "more"          # after a full session: start the next batch
 
 # Buttons show only the emoji: four "Good · 10m"-style labels get truncated on Telegram Desktop
 RATING_EMOJI = {
@@ -54,6 +55,10 @@ def parse_callback(data: str) -> tuple[str, int | None, int | None]:
 
 def _stop_row() -> list[InlineKeyboardButton]:
     return [InlineKeyboardButton("⏹ Stop", callback_data=callback(STOP))]
+
+
+def next_batch_keyboard(size: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[InlineKeyboardButton(f"▶️ Next {size}", callback_data=callback(MORE))]])
 
 
 def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:

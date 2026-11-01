@@ -17,6 +17,7 @@ Greek (translations in English) and English (translations in Russian). See [PLAN
    AGENT_FALLBACK=true      # dictionary mode: offer Claude for words the dictionary lacks
    DICTIONARY_DIR=data
    NEW_CARDS_PER_DAY=20     # new cards introduced per day (UTC)
+   REVIEW_SESSION_SIZE=50   # answers in one /review session
    LEARN_AHEAD_MINUTES=20   # show cards in 1-10 min learning steps early
    CARD_MODEL=claude-opus-5-5   # agent mode only
    CARD_EFFORT=medium

@@ -100,6 +100,7 @@ async def schedule_snapshot(sessionmaker):
 
 
 async def test_menu(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
     update = MagicMock()
     update.effective_user.id = TELEGRAM_ID
     update.message.reply_text = AsyncMock()
@@ -161,13 +162,26 @@ async def test_fill_gap_round(sessionmaker, context):
     assert "＿＿＿" in screen(query)
 
 
+async def test_empty_list_says_so_instead_of_the_menu(sessionmaker, context):
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock()
+
+    await review.practice_command(update, context)
+
+    assert "Your list is empty" in update.message.reply_text.await_args.args[0]
+    assert "reply_markup" not in update.message.reply_text.await_args.kwargs
+
+
 async def test_not_enough_words_keeps_menu(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
 
-    query = await start_practice(context, PracticeMode.MULTIPLE_CHOICE)
-
-    assert "needs at least 4 words" in screen(query)
-    assert query.edit_message_text.await_args.kwargs["reply_markup"] is not None
+    # Twice: the same notice again must still show (an identical edit would fail silently)
+    for _ in range(2):
+        query = await start_practice(context, PracticeMode.MULTIPLE_CHOICE)
+        assert "needs at least 4 words" in query.answer.await_args.args[0]
+        assert query.answer.await_args.kwargs["show_alert"] is True
+        query.edit_message_text.assert_not_awaited()  # the menu stays as it is
     assert review.SESSION_KEY not in context.user_data
 
 

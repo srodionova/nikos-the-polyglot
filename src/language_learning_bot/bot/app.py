@@ -1,7 +1,8 @@
 import logging
 
-from telegram import BotCommand
-from telegram.ext import Application
+from telegram import BotCommand, Update
+from telegram.error import TelegramError
+from telegram.ext import Application, ContextTypes
 
 from language_learning_bot.bot.handlers import add_word, bundle, info, missing, reminders, review, start, stats, words
 from language_learning_bot.config import settings
@@ -70,6 +71,7 @@ def build_application() -> Application:
     # Last: catches any text message that isn't a command
     application.add_handlers(add_word.handlers)
 
+    application.add_error_handler(_on_error)
     reminders.schedule_jobs(application)
 
     return application
@@ -102,3 +104,14 @@ def _card_generator() -> CardGenerator:
 
         case other:
             raise RuntimeError(f"Unknown CARD_SOURCE={other!r}; use 'dictionary' or 'agent'")
+
+
+async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Log the failure and tell the learner, so a command never goes silently unanswered."""
+    logger.error("Update %s failed", update, exc_info=context.error)
+    if not isinstance(update, Update) or update.effective_chat is None:
+        return
+    try:
+        await update.effective_chat.send_message("⚠️ Something went wrong. Please try again.")
+    except TelegramError:
+        logger.exception("Couldn't report the error to the chat")

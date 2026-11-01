@@ -36,6 +36,7 @@ from language_learning_bot.models.review import Direction, QuizMode, ReviewCard
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review import scheduler
 from language_learning_bot.services.review.grading import Verdict, grade
@@ -49,6 +50,8 @@ from language_learning_bot.services.review.practice import NotEnoughWords, Pract
 from language_learning_bot.services.review.due import load_queue
 
 SESSION_KEY = "review_session"  # in user_data
+
+EMPTY_LIST = "📭 Your list is empty. Send me a word to add it."
 
 TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP}
 
@@ -118,6 +121,12 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await update.message.reply_text("Let's set up your languages first: /start")
         return
 
+    async with SessionLocal() as session:
+        word_count = await WordRepository(session).count(user.id, user.study_language)
+    if word_count == 0:
+        await update.message.reply_text(EMPTY_LIST)
+        return
+
     await update.message.reply_text(
         "🏋️ <b>Practice</b>\nQuiz yourself on random words. This doesn't change your review schedule.",
         parse_mode=ParseMode.HTML,
@@ -127,8 +136,6 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
-
     mode = PracticeMode(query.data.removeprefix(kb.PRACTICE_PREFIX))
     user = await _load_user(query.from_user.id)
     language = STUDY_LANGUAGES[user.study_language]
@@ -139,8 +146,11 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     try:
         items = plan_round(cards, mode, _random)
     except NotEnoughWords as error:
-        await query.edit_message_text(f"🤷 {error.message}", reply_markup=kb.practice_menu_keyboard())
+        # A pop-up rather than an edit: a second tap would leave the text unchanged and Telegram rejects that
+        await query.answer(f"🤷 {error.message}", show_alert=True)
         return
+
+    await query.answer()
 
     await _end_previous_session(context)
     review_session = ReviewSession(
@@ -357,7 +367,7 @@ async def _next_screen(
 
     if not cards:
         context.user_data.pop(SESSION_KEY, None)
-        return "📭 Your list is empty. Send me a word to add it.", None
+        return EMPTY_LIST, None
 
     if review_session.practice is not None:
         return _next_practice_screen(context, user, language, cards, now, result_line)

@@ -118,4 +118,5 @@ def practice_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [button("🔀 Mixed", PracticeMode.MIXED), button("🔤 Multiple choice", PracticeMode.MULTIPLE_CHOICE)],
         [button("📝 Fill the gap", PracticeMode.FILL_GAP), button("✍️ Typing", PracticeMode.TYPING)],
+        [button("🧩 Forms", PracticeMode.FORMS)],
     ])

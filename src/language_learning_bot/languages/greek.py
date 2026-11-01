@@ -8,6 +8,7 @@ from language_learning_bot.languages import greek_wiktionary
 from language_learning_bot.languages.base import (
     TRANSLATION,
     EditableField,
+    FormQuestion,
     InvalidEdit,
     InvalidInput,
     LanguageProfile,
@@ -79,7 +80,8 @@ _VERB_FIELDS = [
     EditableField("future", "Future"),
 ]
 _CLEAR_VALUES = {"-", "—", "–"}
-_ARTICLES = {"ο", "η", "το", "οι", "τα"}
+# Stored noun forms carry their article, in the genitive too
+_ARTICLES = {"ο", "η", "το", "οι", "τα", "του", "της", "των"}
 
 
 class Greek(LanguageProfile):
@@ -224,6 +226,31 @@ exact text of the word as it appears in the sentence.
         if card.part_of_speech is PartOfSpeech.NOUN and gender:
             return f"noun, {_GENDER_ABBR[gender]}"
         return super().pos_label(card)
+
+    def form_questions(self, card: CardData) -> list[FormQuestion]:
+        forms = card.forms
+
+        match card.part_of_speech:
+            case PartOfSpeech.VERB:
+                parts = [("Past", forms.get("aorist")), ("Future (with θα)", forms.get("future"))]
+            case PartOfSpeech.NOUN:
+                singular = forms.get("nominative_singular")
+                article = self.split_article(singular)[0] if singular else None
+                parts = [
+                    ("Article", article),
+                    ("Genitive", forms.get("genitive_singular")),
+                    ("Plural", forms.get("nominative_plural")),
+                ]
+            case PartOfSpeech.ADJECTIVE:
+                parts = [
+                    (label, (forms.get(gender) or {}).get("nom_sg"))
+                    for gender, label in (("feminine", "Feminine"), ("neuter", "Neuter"))
+                ]
+            case _:
+                parts = []
+
+        # An adjective whose feminine is the headword again has nothing to drill
+        return [FormQuestion(label, form) for label, form in parts if form and form != card.lemma]
 
     def answer_forms(self, card: CardData) -> str | None:
         forms = card.forms

@@ -54,7 +54,7 @@ Pending database migrations are applied automatically on startup.
 |---|---|
 | *(any word)* | Look up a word in any form and add it to your list; accents are optional and typos are tolerated (closest match) |
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
-| `/practice` | Quiz yourself on random words in a mode you pick; doesn't change the schedule |
+| `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…); doesn't change the schedule |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
 | `/list [search]` | Browse, search, edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |

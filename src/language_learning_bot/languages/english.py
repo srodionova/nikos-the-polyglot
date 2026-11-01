@@ -10,6 +10,7 @@ from language_learning_bot.languages import english_wiktionary
 from language_learning_bot.languages.base import (
     TRANSLATION,
     EditableField,
+    FormQuestion,
     InvalidEdit,
     InvalidInput,
     LanguageProfile,
@@ -120,6 +121,16 @@ class English(LanguageProfile):
         else:
             forms[key] = value
         return card.model_copy(update={"forms": forms})
+
+    def form_questions(self, card: CardData) -> list[FormQuestion]:
+        labels = _FORM_LABELS.get(card.part_of_speech, {})
+        # worked, dogs: nothing to learn; irregular forms and spelling changes are what's worth drilling
+        regular = {card.lemma + ending for ending in ("s", "es", "d", "ed")}
+        return [
+            FormQuestion(label.capitalize(), card.forms[key])
+            for key, label in labels.items()
+            if card.forms.get(key) and card.forms[key] not in regular
+        ]
 
     def answer_forms(self, card: CardData) -> str | None:
         labels = _FORM_LABELS.get(card.part_of_speech, {})

@@ -62,6 +62,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Shorter review sessions** — a /review session stops after 50 answers (`REVIEW_SESSION_SIZE`); if more words are due, the summary offers "▶️ Next N" for another batch.
 - [x] **No 💡 notes on review answers** — they were mostly "form of word" remarks nobody reads while reviewing. Notes stay in the add-word preview and /list.
 - [x] **A card that sticks** — the review answer shows an emoji beside the answer and a 🧠 one-line association, then the examples, with forms last so the sentences get read. A background job writes the hooks (20 words a minute, newest first), for old words too, so reviews never wait for the AI and every way of adding a word is covered.
+- [x] **Form drills** — /practice gets 🧩 Forms: "γράφω → Past?", "δρόμος → Article?", typed and graded with the usual forgiveness. Regular English forms (worked, dogs) are skipped. Mixed rounds include them too. Practice only: forms have no spaced-repetition schedule of their own.
 
 ### Sources checked and rejected
 
@@ -84,8 +85,7 @@ Proposed after the review-layout work; to be discussed before building. Recommen
 
 1. **Audio**: a voice message with the word and example on answer cards, plus a dictation mode (hear it,
    type it). Links sound to spelling (ι/η/υ/ει/οι sound alike). Free and offline via macOS `say -v Melina`.
-2. **Form drills**: quiz the stored forms, not just the meaning: "γράφω → past?" (έγραψα), "δρόμος →
-   article?" (ο). Irregular verbs (λέω → είπα → θα πω) benefit most.
+2. ~~**Form drills**~~: done, see above.
 3. **Leech handling**: a word failed ~4 times gets flagged and offered AI help: a memory hook, a simpler
    example, or a contrast with the word it's confused with.
 4. **Write your own sentence** with a known word; the AI gives a short correction (generation effect).

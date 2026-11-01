@@ -8,7 +8,11 @@ from sqlalchemy import select
 
 from language_learning_bot.bot.handlers import review
 from language_learning_bot.bot.keyboards import review as kb
+from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.models import Direction, QuizMode, ReviewCard
+from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
 from test_review_flow import (  # noqa: F401  (fixtures)
     GRAFO_EXAMPLE,
@@ -25,6 +29,9 @@ from test_review_flow import (  # noqa: F401  (fixtures)
 from test_review_queue import make_word
 
 
+GREEK = STUDY_LANGUAGES["el"]
+
+
 def cards_of(*words):
     return [card for word in words for card in word.review_cards]
 
@@ -39,7 +46,7 @@ def with_example(word):
 def test_typing_round_uses_recall_cards_one_per_word():
     words = [make_word(f"λέξη{i}") for i in range(3)]
 
-    items = plan_round(cards_of(*words), PracticeMode.TYPING, random.Random(1))
+    items = plan_round(cards_of(*words), PracticeMode.TYPING, GREEK, random.Random(1))
 
     assert len(items) == 3
     assert {card.word_id for card, _ in items} == {word.id for word in words}
@@ -49,13 +56,13 @@ def test_typing_round_uses_recall_cards_one_per_word():
 def test_round_is_capped():
     words = [make_word(f"λέξη{i}") for i in range(15)]
 
-    assert len(plan_round(cards_of(*words), PracticeMode.MIXED, random.Random(1))) == 10
+    assert len(plan_round(cards_of(*words), PracticeMode.MIXED, GREEK, random.Random(1))) == 10
 
 
 def test_fill_gap_only_uses_words_with_examples():
     words = [with_example(make_word("γράφω")), make_word("τρώω")]
 
-    items = plan_round(cards_of(*words), PracticeMode.FILL_GAP, random.Random(1))
+    items = plan_round(cards_of(*words), PracticeMode.FILL_GAP, GREEK, random.Random(1))
 
     assert [card.word.lemma for card, _ in items] == ["γράφω"]
 
@@ -69,13 +76,13 @@ def test_not_enough_words(mode, count):
     words = [make_word(f"λέξη{i}") for i in range(count)]
 
     with pytest.raises(NotEnoughWords):
-        plan_round(cards_of(*words), mode, random.Random(1))
+        plan_round(cards_of(*words), mode, GREEK, random.Random(1))
 
 
 def test_mixed_never_picks_impossible_modes():
     words = [make_word(f"λέξη{i}") for i in range(2)]  # too few for multiple choice, no examples
 
-    items = plan_round(cards_of(*words), PracticeMode.MIXED, random.Random(1))
+    items = plan_round(cards_of(*words), PracticeMode.MIXED, GREEK, random.Random(1))
 
     assert {mode for _, mode in items} == {QuizMode.TYPING}
 
@@ -109,7 +116,7 @@ async def test_menu(sessionmaker, context):
 
     keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
     labels = [b.text for row in keyboard.inline_keyboard for b in row]
-    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing"]
+    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms"]
 
 
 async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):
@@ -183,6 +190,63 @@ async def test_not_enough_words_keeps_menu(sessionmaker, context):
         assert query.answer.await_args.kwargs["show_alert"] is True
         query.edit_message_text.assert_not_awaited()  # the menu stays as it is
     assert review.SESSION_KEY not in context.user_data
+
+
+async def add_noun(sessionmaker, forms) -> None:
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        await WordRepository(session).create(
+            user_id=user.id, language="el", native_language="en", lemma="δρόμος",
+            part_of_speech=PartOfSpeech.NOUN, translation="road", forms=forms,
+        )
+
+
+NOUN_FORMS = {
+    "gender": "masculine", "nominative_singular": "ο δρόμος",
+    "genitive_singular": "του δρόμου", "nominative_plural": "οι δρόμοι",
+}
+
+
+async def test_form_drill_round(sessionmaker, context, monkeypatch):
+    await add_noun(sessionmaker, NOUN_FORMS)
+    await add_words(sessionmaker, "γράφω")  # present only, so no form to drill
+    monkeypatch.setattr(review._random, "choice", lambda options: options[-1])
+
+    query = await start_practice(context, PracticeMode.FORMS)
+
+    assert "🧩 Plural?" in screen(query)
+    assert "<b>δρόμος</b>" in screen(query)
+    assert "Practice · 1 / 1" in screen(query)  # γράφω isn't in the round
+    assert challenge(context).expected == "οι δρόμοι"
+
+    reply, consumed = await type_answer(context, "δρόμοι")  # the article may be left out
+
+    assert consumed
+    assert "✅ Correct" in reply
+    assert "Practice done" in reply
+    assert await logs(sessionmaker) == []
+
+
+async def test_wrong_form_shows_the_answer(sessionmaker, context, monkeypatch):
+    await add_noun(sessionmaker, NOUN_FORMS)
+    monkeypatch.setattr(review._random, "choice", lambda options: options[0])
+
+    query = await start_practice(context, PracticeMode.FORMS)
+    assert challenge(context).expected == "ο"
+    assert "ο δρόμος" not in screen(query)  # the question doesn't give the answer away
+
+    reply, _ = await type_answer(context, "η")
+
+    assert "Not quite" in reply
+    assert "Correct: <b>ο</b>" in reply
+
+
+async def test_no_forms_to_drill(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
+
+    query = await start_practice(context, PracticeMode.FORMS)
+
+    assert "forms to practise" in query.answer.await_args.args[0]
 
 
 async def test_stop_practice(sessionmaker, context):

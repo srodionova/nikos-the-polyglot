@@ -6,6 +6,7 @@ from language_learning_bot.languages import NATIVE_LANGUAGES
 from language_learning_bot.languages.base import InvalidEdit, InvalidInput, mark_stress
 from language_learning_bot.languages.greek import Greek, GreekCardResponse
 from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.services.cards.models import CardData
 
 greek = Greek()
 ENGLISH = NATIVE_LANGUAGES["en"]
@@ -180,3 +181,30 @@ def test_review_answer_shows_adjective_genders():
     html = greek.render_answer(greek.to_card(ADJECTIVE), recall=False, native=ENGLISH)
 
     assert "📚 καλός <i>(m.)</i> · καλή <i>(f.)</i> · καλό <i>(n.)</i>" in html
+
+
+def form_answers(card):
+    return {question.label: question.answer for question in greek.form_questions(card)}
+
+
+def test_form_questions_for_each_part_of_speech():
+    verb = CardData(
+        lemma="γράφω", part_of_speech=PartOfSpeech.VERB, translation="write",
+        forms={"present": "γράφω", "aorist": "έγραψα", "future": "θα γράψω"},
+    )
+    noun = CardData(
+        lemma="δρόμος", part_of_speech=PartOfSpeech.NOUN, translation="road",
+        forms={"nominative_singular": "ο δρόμος", "genitive_singular": "του δρόμου", "nominative_plural": "οι δρόμοι"},
+    )
+    adjective = CardData(
+        lemma="πολυτελής", part_of_speech=PartOfSpeech.ADJECTIVE, translation="luxurious",
+        forms={"feminine": {"nom_sg": "πολυτελής"}, "neuter": {"nom_sg": "πολυτελές"}},
+    )
+
+    assert form_answers(verb) == {"Past": "έγραψα", "Future (with θα)": "θα γράψω"}
+    assert form_answers(noun) == {"Article": "ο", "Genitive": "του δρόμου", "Plural": "οι δρόμοι"}
+    assert form_answers(adjective) == {"Neuter": "πολυτελές"}  # the feminine is the headword again
+
+
+def test_genitive_article_is_optional_when_typed():
+    assert greek.split_article("του δρόμου") == ("του", "δρόμου")

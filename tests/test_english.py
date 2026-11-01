@@ -7,6 +7,7 @@ from language_learning_bot.bot.keyboards.settings import native_language_keyboar
 from language_learning_bot.languages import NATIVE_LANGUAGES
 from language_learning_bot.languages.english import English, EnglishCardResponse
 from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 from language_learning_bot.services.dictionary.importer import build
 from language_learning_bot.services.dictionary.store import DictionaryStore
@@ -170,3 +171,14 @@ def test_edit_verb_forms():
     assert [field.label for field in english.editable_fields(card)] == ["Translation", "Past", "Past participle"]
     assert english.apply_edit(card, "past", "dreamt").forms["past"] == "dreamt"
     assert "past" not in english.apply_edit(card, "past", "-").forms
+
+
+def test_form_questions_skip_regular_forms():
+    card = CardData(
+        lemma="go", part_of_speech=PartOfSpeech.VERB, translation="идти",
+        forms={"past": "went", "past_participle": "gone", "ipa": "/ɡəʊ/"},
+    )
+    regular = CardData(lemma="dog", part_of_speech=PartOfSpeech.NOUN, translation="собака", forms={"plural": "dogs"})
+
+    assert [(q.label, q.answer) for q in english.form_questions(card)] == [("Past", "went"), ("Past participle", "gone")]
+    assert english.form_questions(regular) == []

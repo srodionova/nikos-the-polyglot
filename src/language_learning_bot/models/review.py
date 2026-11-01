@@ -32,6 +32,7 @@ class QuizMode(StrEnum):
     MULTIPLE_CHOICE = "multiple_choice"
     FILL_GAP = "fill_gap"
     TYPING = "typing"
+    FORM = "form"  # practice only: type a grammar form of the word
 
 
 class ReviewCard(Base):

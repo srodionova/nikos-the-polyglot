@@ -54,7 +54,7 @@ SESSION_KEY = "review_session"  # in user_data
 
 EMPTY_LIST = "📭 Your list is empty. Send me a word to add it."
 
-TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP}
+TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM}
 
 _random = random.Random()
 
@@ -145,7 +145,7 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         cards = await ReviewRepository(session).all_cards(user.id, language.code)
 
     try:
-        items = plan_round(cards, mode, _random)
+        items = plan_round(cards, mode, language, _random)
     except NotEnoughWords as error:
         # A pop-up rather than an edit: a second tap would leave the text unchanged and Telegram rejects that
         await query.answer(f"🤷 {error.message}", show_alert=True)
@@ -296,6 +296,7 @@ QUESTION_ACTIONS = {
     QuizMode.MULTIPLE_CHOICE: {kb.CHOOSE, kb.DONT_KNOW},
     QuizMode.FILL_GAP: {kb.DONT_KNOW},
     QuizMode.TYPING: {kb.DONT_KNOW},
+    QuizMode.FORM: {kb.DONT_KNOW},
 }
 
 
@@ -443,7 +444,8 @@ def _next_practice_screen(
 
     number = practice.total - len(practice.items)
     lines = [result_line, ""] if result_line else []
-    lines += [_direction_label(user, card), "", question, "", f"<i>🏋️ Practice · {number} / {practice.total}</i>"]
+    label = "🧩 Forms" if challenge.mode == QuizMode.FORM else _direction_label(user, card)
+    lines += [label, "", question, "", f"<i>🏋️ Practice · {number} / {practice.total}</i>"]
     return "\n".join(lines), keyboard
 
 
@@ -468,6 +470,8 @@ def _question(
         mode = choose_mode(card, can_multiple_choice=can_multiple_choice, can_fill_gap=example is not None)
     elif forced_mode == QuizMode.FILL_GAP and example is None:
         mode = QuizMode.TYPING  # example removed since the round was planned
+    elif forced_mode == QuizMode.FORM and not language.form_questions(data):
+        mode = QuizMode.TYPING  # forms removed since the round was planned
     elif forced_mode == QuizMode.MULTIPLE_CHOICE and not can_multiple_choice:
         mode = QuizMode.TYPING if recall else QuizMode.FLASHCARD
     else:
@@ -500,6 +504,17 @@ def _question(
                 f"📝 {gapped}{hint}\n\n"
                 f"Missing: <b>{escape(short_translation(data.translation))}</b> · {pos}\n"
                 "✍️ Type the missing word."
+            )
+            return question, kb.typing_keyboard(card.id), challenge
+
+        case QuizMode.FORM:
+            form = _random.choice(language.form_questions(data))
+            challenge.expected = form.answer
+            # The lemma, not the headword: a noun's headword carries the article, which may be the question
+            question = (
+                f"<b>{escape(data.lemma)}</b> · {escape(short_translation(data.translation))}\n\n"
+                f"🧩 {escape(form.label)}?\n"
+                "✍️ Type it."
             )
             return question, kb.typing_keyboard(card.id), challenge
 

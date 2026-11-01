@@ -33,6 +33,14 @@ class EditableField:
 TRANSLATION = EditableField("translation", "Translation")
 
 
+@dataclass(frozen=True)
+class FormQuestion:
+    """One form drill: "Past?" -> έγραψα."""
+
+    label: str
+    answer: str
+
+
 class InvalidEdit(Exception):
     """The value the user sent can't be put into that field."""
 
@@ -148,6 +156,10 @@ class LanguageProfile(ABC):
     def answer_forms(self, card: CardData) -> str | None:
         """One compact line of the forms worth memorizing, for the back of a review card."""
         return None
+
+    def form_questions(self, card: CardData) -> list[FormQuestion]:
+        """Forms of the word worth drilling; empty when it has none (/practice falls back to typing)."""
+        return []
 
     def render_answer(self, card: CardData, recall: bool, native: NativeLanguage) -> str:
         """Telegram HTML for the back of a review card.

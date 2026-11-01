@@ -28,5 +28,9 @@ class Settings:
     card_effort: str = os.getenv("CARD_EFFORT", "medium")
     card_timeout_seconds: float = float(os.getenv("CARD_TIMEOUT_SECONDS", "120"))
 
+    # Memory hooks (emoji and association) for the review answer; needs the AI
+    hook_model: str = os.getenv("HOOK_MODEL", "claude-sonnet-5-5")
+    hook_effort: str = os.getenv("HOOK_EFFORT", "low")
+
 
 settings = Settings()

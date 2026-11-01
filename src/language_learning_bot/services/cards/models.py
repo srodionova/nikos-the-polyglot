@@ -21,6 +21,8 @@ class CardData(BaseModel):
     forms: dict[str, Any] = Field(default_factory=dict)
     examples: list[Example] = Field(default_factory=list)
     notes: str | None = None
+    emoji: str | None = None
+    memory_hook: str | None = None
 
     @classmethod
     def from_word(cls, word: Word) -> "CardData":

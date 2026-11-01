@@ -154,7 +154,8 @@ class LanguageProfile(ABC):
 
         Unlike render() (a dictionary entry), it leads with the side the learner had to
         recall, bold on a line of its own, and marks the stressed letter for spelling.
-        Notes stay in the dictionary view: here they only compete with the word.
+        Notes stay in the dictionary view: here they only compete with the word. The memory
+        hook and the examples come before the forms, so they get read while the word is fresh.
         (Not a quote block: Telegram draws those in a smaller font, so the answer got skipped.)
         """
         word = f"<b>{mark_stress(self.headword(card))}</b>"
@@ -163,15 +164,15 @@ class LanguageProfile(ABC):
             word += f" {escape(ipa, quote=False)}"
         meaning = escape(card.translation, quote=False)
         pos = f"<i>{escape(self.pos_label(card))}</i>"
+        emoji = f"{escape(card.emoji, quote=False)} " if card.emoji else ""
 
         if recall:
-            lines = [f"{native.flag} {meaning} · {pos}", "", f"👉 {self.flag} {word}"]
+            lines = [f"{native.flag} {meaning} · {pos}", "", f"{emoji}👉 {self.flag} {word}"]
         else:
-            lines = [f"{self.flag} {word} · {pos}", "", f"👉 {native.flag} <b>{meaning}</b>"]
+            lines = [f"{self.flag} {word} · {pos}", "", f"{emoji}👉 {native.flag} <b>{meaning}</b>"]
 
-        forms = self.answer_forms(card)
-        if forms:
-            lines += ["", f"📚 {forms}"]
+        if card.memory_hook:
+            lines += ["", f"🧠 {escape(card.memory_hook, quote=False)}"]
 
         for example in card.examples:
             lines += [
@@ -180,6 +181,10 @@ class LanguageProfile(ABC):
             ]
             if example.translation:
                 lines.append(f"      ↳ {escape(example.translation, quote=False)}")
+
+        forms = self.answer_forms(card)
+        if forms:
+            lines += ["", f"📚 {forms}"]
 
         return "\n".join(lines)
 

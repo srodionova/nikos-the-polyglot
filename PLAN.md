@@ -61,6 +61,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
   already saved are marked ✓ and skipped); the daily new-card limit spreads them over days.
 - [x] **Shorter review sessions** — a /review session stops after 50 answers (`REVIEW_SESSION_SIZE`); if more words are due, the summary offers "▶️ Next N" for another batch.
 - [x] **No 💡 notes on review answers** — they were mostly "form of word" remarks nobody reads while reviewing. Notes stay in the add-word preview and /list.
+- [x] **A card that sticks** — the review answer shows an emoji beside the answer and a 🧠 one-line association, then the examples, with forms last so the sentences get read. A background job writes the hooks (20 words a minute, newest first), for old words too, so reviews never wait for the AI and every way of adding a word is covered.
 
 ### Sources checked and rejected
 

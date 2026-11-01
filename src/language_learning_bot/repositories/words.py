@@ -46,6 +46,15 @@ class WordRepository:
 
         return result.scalar_one_or_none()
 
+    async def without_memory_hook(self, limit: int) -> list[Word]:
+        """Words still waiting for a memory hook, newest first: just-added words shouldn't queue behind old ones."""
+
+        result = await self.session.execute(
+            select(Word).where(Word.memory_hook.is_(None)).order_by(Word.id.desc()).limit(limit)
+        )
+
+        return list(result.scalars())
+
     async def create(
         self,
         user_id: int,

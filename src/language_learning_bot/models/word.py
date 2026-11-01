@@ -82,6 +82,16 @@ class Word(Base):
         nullable=True,
     )
 
+    # Filled in by a background job (services/memory_hooks.py): NULL until then, "" if skipped
+    emoji: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+    )
+
+    memory_hook: Mapped[str | None] = mapped_column(
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime,
         default=utcnow,

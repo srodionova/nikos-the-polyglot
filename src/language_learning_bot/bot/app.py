@@ -14,8 +14,11 @@ from language_learning_bot.services.dictionary.generator import DictionaryCardGe
 from language_learning_bot.services.dictionary.importer import dictionary_path, translations_path
 from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
+from language_learning_bot.services.memory_hooks import AgentHookSource, fill_next_batch
 
 logger = logging.getLogger(__name__)
+
+HOOK_INTERVAL_SECONDS = 60
 
 
 async def _on_startup(application: Application) -> None:
@@ -73,6 +76,10 @@ def build_application() -> Application:
 
     application.add_error_handler(_on_error)
     reminders.schedule_jobs(application)
+    if use_ai:
+        application.job_queue.run_repeating(
+            _fill_memory_hooks, interval=HOOK_INTERVAL_SECONDS, first=20, data=AgentHookSource(),
+        )
 
     return application
 
@@ -104,6 +111,10 @@ def _card_generator() -> CardGenerator:
 
         case other:
             raise RuntimeError(f"Unknown CARD_SOURCE={other!r}; use 'dictionary' or 'agent'")
+
+
+async def _fill_memory_hooks(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await fill_next_batch(context.job.data)
 
 
 async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

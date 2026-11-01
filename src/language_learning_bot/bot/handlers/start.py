@@ -26,6 +26,7 @@ def _summary(user: User) -> str:
         "Send me a word in any form to add it.\n"
         "/review — review words that are due\n"
         "/practice — quiz yourself in a mode you pick\n"
+        "/bundle — add words for a topic, e.g. /bundle top 50 slang words\n"
         "/list — browse, search and edit your words\n"
         "/stats — your progress\n"
         "/missing — words the dictionary didn't have\n"

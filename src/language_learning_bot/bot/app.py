@@ -3,10 +3,11 @@ import logging
 from telegram import BotCommand
 from telegram.ext import Application
 
-from language_learning_bot.bot.handlers import add_word, info, missing, reminders, review, start, stats, words
+from language_learning_bot.bot.handlers import add_word, bundle, info, missing, reminders, review, start, stats, words
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import engine
 from language_learning_bot.languages import STUDY_LANGUAGES
+from language_learning_bot.services.bundles import AgentBundleSource
 from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 from language_learning_bot.services.dictionary.importer import dictionary_path, translations_path
@@ -20,6 +21,7 @@ async def _on_startup(application: Application) -> None:
     await application.bot.set_my_commands([
         BotCommand("review", "Review words that are due"),
         BotCommand("practice", "Quiz yourself in a mode you pick"),
+        BotCommand("bundle", "Add words for a topic, e.g. /bundle top 50 slang words"),
         BotCommand("list", "Browse, search and edit your words"),
         BotCommand("stats", "Your progress"),
         BotCommand("missing", "Words the dictionary didn't have"),
@@ -48,9 +50,13 @@ def build_application() -> Application:
     application.bot_data[add_word.GENERATOR_KEY] = _card_generator()
     use_fallback = settings.card_source == "dictionary" and settings.agent_fallback
     application.bot_data[add_word.FALLBACK_KEY] = AgentSdkCardGenerator() if use_fallback else None
+    # The AI picks a bundle's words, so bundles need it on in either card source mode
+    use_ai = settings.card_source == "agent" or settings.agent_fallback
+    application.bot_data[bundle.SOURCE_KEY] = AgentBundleSource() if use_ai else None
 
     application.add_handlers(start.handlers)
     application.add_handlers(info.handlers)
+    application.add_handlers(bundle.handlers)
     application.add_handlers(review.handlers)
     application.add_handlers(stats.handlers)
     application.add_handlers(words.handlers)

@@ -1,0 +1,206 @@
+"""/bundle end to end, with a fake word-list source and mocked Telegram objects."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from language_learning_bot.bot.handlers import bundle
+from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.bundles import BundleResponse, build_bundle, bundle_size
+from language_learning_bot.services.cards.generator import CardGenerationError
+from language_learning_bot.services.cards.models import CardData, Example
+from language_learning_bot.services.dictionary.store import Match
+
+TELEGRAM_ID = 2002
+
+RESPONSE = BundleResponse.model_validate({
+    "title": "Сленг",
+    "words": [
+        {"word": "lit", "part_of_speech": "adjective", "translation": "офигенный",
+         "example": {"text": "The party was lit.", "translation": "Вечеринка была огонь.", "word_form": "lit"}},
+        {"word": "bro", "part_of_speech": "noun", "translation": "братан", "example": None},
+        {"word": "chill", "part_of_speech": "verb", "translation": "отдыхать", "example": None},
+        {"word": "bro", "part_of_speech": "noun", "translation": "бро", "example": None},  # duplicate
+    ],
+})
+
+DICTIONARY_LIT = CardData(
+    lemma="lit", part_of_speech=PartOfSpeech.ADJECTIVE, translation="освещённый", forms={"ipa": "/lɪt/"},
+    examples=[Example(text="He walked down the lit corridor.", translation="", word_form="lit")],
+)
+
+
+class FakeStore:
+    def lookup(self, text, limit=5):
+        if text == "lit":
+            return [Match(DICTIONARY_LIT, "lit", None, True)]
+        return []
+
+
+class FakeSource:
+    def __init__(self, response=RESPONSE, error=False):
+        self.response = response
+        self.error = error
+        self.calls = []
+
+    async def word_list(self, topic, size, language, native):
+        self.calls.append((topic, size, language.code, native.code))
+        if self.error:
+            raise CardGenerationError("timed out")
+        return self.response
+
+
+@pytest.mark.parametrize(("topic", "size"), [
+    ("top 50 slang words", 50),
+    ("kitchen", 30),
+    ("top 1000 verbs", 100),
+    ("3 colors", 5),
+])
+def test_bundle_size(topic, size):
+    assert bundle_size(topic) == size
+
+
+def test_bundle_uses_the_topic_translation_and_dictionary_forms():
+    result = build_bundle(RESPONSE, FakeStore())
+
+    assert [card.lemma for card in result.cards] == ["lit", "bro", "chill"]  # duplicate dropped
+    lit = result.cards[0]
+    assert lit.translation == "офигенный"  # the slang meaning, not the dictionary's "освещённый"
+    assert lit.forms == {"ipa": "/lɪt/"}
+    assert [example.text for example in lit.examples] == ["The party was lit."]  # not the dictionary's "lit corridor"
+    assert result.cards[1].forms == {}  # not in the dictionary: the AI's word as is
+
+
+@pytest.fixture
+async def sessionmaker(engine, monkeypatch):
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(bundle, "SessionLocal", maker)
+
+    async with maker() as session:
+        repo = UserRepository(session)
+        user = await repo.create(TELEGRAM_ID, "tester", "Test")
+        await repo.update(user, study_language="en", native_language="ru")
+        await WordRepository(session).create(
+            user_id=user.id, language="en", native_language="ru",
+            lemma="chill", part_of_speech=PartOfSpeech.VERB, translation="расслабляться",
+        )
+
+    return maker
+
+
+def make_context(source=None, args=()) -> SimpleNamespace:
+    return SimpleNamespace(user_data={}, bot_data={bundle.SOURCE_KEY: source}, args=list(args))
+
+
+def make_message() -> MagicMock:
+    message = MagicMock()
+    message.edit_text = AsyncMock()
+    message.reply_text = AsyncMock()
+    message.delete = AsyncMock()
+    message.chat.send_action = AsyncMock()
+    message.chat.send_message = AsyncMock()
+    return message
+
+
+async def run_command(context) -> tuple[MagicMock, MagicMock]:
+    """Returns (the command message, the status message the bot replied with)."""
+    status = make_message()
+    update = MagicMock()
+    update.message.reply_text = AsyncMock(return_value=status)
+    update.effective_user.id = TELEGRAM_ID
+    await bundle.bundle_command(update, context)
+    return update.message, status
+
+
+async def tap(context, action: str, bundle_id: str) -> MagicMock:
+    message = make_message()
+    message.text_html = "📦 preview"
+    update = MagicMock()
+    update.callback_query.data = f"{bundle.BUNDLE_PREFIX}{action}:{bundle_id}"
+    update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.message = message
+    update.callback_query.answer = AsyncMock()
+    update.callback_query.edit_message_text = message.edit_text
+    update.callback_query.edit_message_reply_markup = AsyncMock()
+    await bundle.on_callback(update, context)
+    return message
+
+
+def buttons(message: MagicMock) -> list[str]:
+    keyboard = message.edit_text.await_args.kwargs.get("reply_markup")
+    return [button.text for row in keyboard.inline_keyboard for button in row] if keyboard else []
+
+
+async def lemmas(maker) -> list[str]:
+    async with maker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        return sorted(word.lemma for word in await WordRepository(session).list_all(user.id, "en"))
+
+
+async def test_preview_then_add_new_words(sessionmaker):
+    source = FakeSource()
+    context = make_context(source, ["top", "50", "slang", "words"])
+
+    _, status = await run_command(context)
+
+    assert source.calls == [("top 50 slang words", 50, "en", "ru")]
+    preview = status.edit_text.await_args.args[0]
+    assert "1. <b>lit</b> — офигенный" in preview
+    assert "3. <b>chill</b> — отдыхать ✓" in preview  # already in the list
+    assert buttons(status) == ["➕ Add 2 new", "✖️ Cancel"]
+
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+    message = await tap(context, bundle.ADD, bundle_id)
+
+    assert await lemmas(sessionmaker) == ["bro", "chill", "lit"]
+    assert "Added 2 words · 3 in your list" in message.edit_text.await_args.args[0]
+
+
+async def test_cancel_adds_nothing(sessionmaker):
+    context = make_context(FakeSource(), ["slang"])
+    await run_command(context)
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+
+    message = await tap(context, bundle.CANCEL, bundle_id)
+
+    assert await lemmas(sessionmaker) == ["chill"]
+    assert "Not added" in message.edit_text.await_args.args[0]
+    # The same buttons again do nothing
+    message = await tap(context, bundle.ADD, bundle_id)
+    assert "no longer available" in message.reply_text.await_args.args[0]
+    assert await lemmas(sessionmaker) == ["chill"]
+
+
+async def test_long_list_is_split_into_messages(sessionmaker):
+    words = [
+        {"word": f"word{n}", "part_of_speech": "noun", "translation": "очень длинный перевод " * 4, "example": None}
+        for n in range(100)
+    ]
+    context = make_context(FakeSource(BundleResponse(title="Длинный", words=words)), ["100", "words"])
+
+    _, status = await run_command(context)
+
+    assert status.reply_text.await_count >= 1  # the first parts
+    assert status.delete.await_count == 1
+    last = status.chat.send_message.await_args
+    assert len(last.args[0]) <= 4096
+    assert last.kwargs["reply_markup"] is not None
+
+
+async def test_usage_without_topic(sessionmaker):
+    message, _ = await run_command(make_context(FakeSource()))
+    assert "/bundle top 50 slang words" in message.reply_text.await_args.args[0]
+
+
+async def test_needs_the_ai(sessionmaker):
+    message, _ = await run_command(make_context(None, ["slang"]))
+    assert "need the AI" in message.reply_text.await_args.args[0]
+
+
+async def test_ai_failure(sessionmaker):
+    _, status = await run_command(make_context(FakeSource(error=True), ["slang"]))
+    assert "Couldn't make the list" in status.edit_text.await_args.args[0]

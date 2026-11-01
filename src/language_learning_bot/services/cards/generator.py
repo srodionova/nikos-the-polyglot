@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, ResultMessage, query
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from language_learning_bot.config import settings
 from language_learning_bot.languages.base import LanguageProfile, NativeLanguage
@@ -75,60 +75,76 @@ class AgentSdkCardGenerator:
         feedback: str | None = None,
     ) -> Lookup:
 
-        response_model = language.response_model
-
-        options = ClaudeAgentOptions(
+        response = await ask_structured(
             system_prompt=language.system_prompt(native),
+            prompt=_build_prompt(text, previous, feedback),
+            response_model=language.response_model,
             model=self.model,
             effort=self.effort,
-            # A pure text-in/JSON-out job: no built-in tools, and don't load
-            # CLAUDE.md or settings from the machine the bot runs on
-            tools=[],
-            setting_sources=[],
-            max_turns=3,
-            output_format={
-                "type": "json_schema",
-                "schema": response_model.model_json_schema(),
-            },
+            timeout_seconds=self.timeout_seconds,
+            label=f"card for {text!r}",
         )
-
-        try:
-            async with asyncio.timeout(self.timeout_seconds):
-                result = await self._run(_build_prompt(text, previous, feedback), options)
-        except TimeoutError as error:
-            raise CardGenerationError("Card generation timed out") from error
-        except ClaudeSDKError as error:
-            raise CardGenerationError(f"Claude Agent SDK error: {error}") from error
-
-        if result.is_error or result.structured_output is None:
-            logger.error("Card generation failed: subtype=%s errors=%s", result.subtype, result.errors)
-            raise CardGenerationError(f"Claude returned no card ({result.subtype})")
-
-        logger.info(
-            "Generated card for %r in %.1fs, cost $%.4f",
-            text, result.duration_ms / 1000, result.total_cost_usd or 0,
-        )
-
-        try:
-            response = response_model.model_validate(result.structured_output)
-        except ValidationError as error:
-            raise CardGenerationError("Claude returned a card in an unexpected shape") from error
 
         # Raises InvalidInput for non-words
         return Lookup([language.to_card(response)])
 
-    @staticmethod
-    async def _run(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
-        result = None
 
-        async for message in query(prompt=prompt, options=options):
-            if isinstance(message, ResultMessage):
-                result = message
+async def ask_structured[T: BaseModel](
+    system_prompt: str,
+    prompt: str,
+    response_model: type[T],
+    model: str = settings.card_model,
+    effort: str = settings.card_effort,
+    timeout_seconds: float = settings.card_timeout_seconds,
+    label: str = "response",
+) -> T:
+    """One text-in/JSON-out call through the Claude Agent SDK. Raises CardGenerationError."""
 
-        if result is None:
-            raise CardGenerationError("Claude Agent SDK finished without a result")
+    options = ClaudeAgentOptions(
+        system_prompt=system_prompt,
+        model=model,
+        effort=effort,
+        # No built-in tools, and don't load CLAUDE.md or settings from the machine the bot runs on
+        tools=[],
+        setting_sources=[],
+        max_turns=3,
+        output_format={
+            "type": "json_schema",
+            "schema": response_model.model_json_schema(),
+        },
+    )
 
-        return result
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            result = await _run(prompt, options)
+    except TimeoutError as error:
+        raise CardGenerationError(f"Claude took too long for the {label}") from error
+    except ClaudeSDKError as error:
+        raise CardGenerationError(f"Claude Agent SDK error: {error}") from error
+
+    if result.is_error or result.structured_output is None:
+        logger.error("Generation failed: subtype=%s errors=%s", result.subtype, result.errors)
+        raise CardGenerationError(f"Claude returned no {label} ({result.subtype})")
+
+    logger.info("Generated %s in %.1fs, cost $%.4f", label, result.duration_ms / 1000, result.total_cost_usd or 0)
+
+    try:
+        return response_model.model_validate(result.structured_output)
+    except ValidationError as error:
+        raise CardGenerationError(f"Claude returned the {label} in an unexpected shape") from error
+
+
+async def _run(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
+    result = None
+
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, ResultMessage):
+            result = message
+
+    if result is None:
+        raise CardGenerationError("Claude Agent SDK finished without a result")
+
+    return result
 
 
 def _build_prompt(

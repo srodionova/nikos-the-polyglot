@@ -25,7 +25,7 @@ Greek (translations in English) and English (translations in Russian). See [PLAN
 
    By default cards come from an offline dictionary built from Wiktionary; for words it doesn't have,
    the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the Claude Agent SDK,
-   which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set).
+   which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set). `/bundle` always uses Claude.
 
 3. Build the offline dictionary for each language you want to study:
 
@@ -53,6 +53,7 @@ Pending database migrations are applied automatically on startup.
 | *(any word)* | Look up a word in any form and add it to your list; accents are optional and typos are tolerated (closest match) |
 | `/review` | Review cards that are due (flashcards, multiple choice, fill the gap, typing) |
 | `/practice` | Quiz yourself on random words in a mode you pick; doesn't change the schedule |
+| `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
 | `/list [search]` | Browse, search, edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |
 | `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |

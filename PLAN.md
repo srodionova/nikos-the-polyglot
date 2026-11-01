@@ -56,6 +56,9 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
   Russian, main one first; translated examples) with English Wiktionary (irregular forms, IPA, English examples):
   English-edition translation tables alone miss even "dog → собака". Russian input finds English words via
   WikDict ru–en. The translation language can't be the studied one. Missing dictionaries no longer stop startup.
+- [x] **/bundle <topic>** — "top 50 slang words", "kitchen": the AI picks the words (one call, translation and
+  example for the topic's meaning), the offline dictionary adds forms/IPA. Preview, then "Add N new" (words
+  already saved are marked ✓ and skipped); the daily new-card limit spreads them over days.
 
 ### Sources checked and rejected
 

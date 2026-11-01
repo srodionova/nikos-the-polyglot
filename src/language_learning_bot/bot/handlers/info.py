@@ -22,6 +22,7 @@ def info_text(language: LanguageProfile, ask_ai: bool) -> str:
         f"You can also type its translation: <i>{translation}</i> → <b>{word}</b>.",
         "You get a card with the translation, grammar (verb tenses and other forms worth learning) and "
         "examples. Check it, edit it if needed, and save.",
+        "📦 /bundle adds a whole topic at once, e.g. <i>/bundle top 50 slang words</i>.",
     ]
     if ask_ai:
         adding.append(

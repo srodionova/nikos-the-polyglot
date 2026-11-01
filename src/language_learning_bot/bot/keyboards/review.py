@@ -3,13 +3,14 @@ from datetime import timedelta
 import fsrs
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from language_learning_bot.models.review import Confidence
 from language_learning_bot.services.review.practice import PracticeMode
 from language_learning_bot.services.review.scheduler import format_interval
 
 REVIEW_PREFIX = "rev:"
 PRACTICE_PREFIX = "prac:"  # + PracticeMode value
 
-SHOW = "show"          # flashcard: reveal the answer
+SHOW = "show"          # flashcard: reveal the answer; arg: Confidence
 SKIP = "skip"          # flashcard: "I know it", rate without revealing the answer
 RATE = "rate"          # flashcard: self-grade; arg: rating
 CHOOSE = "pick"        # multiple choice; arg: option index
@@ -26,6 +27,12 @@ RATING_EMOJI = {
     fsrs.Rating.Hard: "😬",
     fsrs.Rating.Good: "🙂",
     fsrs.Rating.Easy: "😎",
+}
+
+CONFIDENCE_LABELS = {
+    Confidence.SURE: "😎 Sure",
+    Confidence.MAYBE: "🤔 Maybe",
+    Confidence.NO_IDEA: "🤷 No idea",
 }
 
 RATING_LABELS = {
@@ -69,10 +76,13 @@ def next_batch_keyboard(size: int) -> InlineKeyboardMarkup:
 def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("👀 Show answer", callback_data=callback(SHOW, card_id)),
-            InlineKeyboardButton(f"⏭ Skip · {format_interval(skip_interval)}", callback_data=callback(SKIP, card_id)),
+            InlineKeyboardButton(label, callback_data=callback(SHOW, card_id, confidence.value))
+            for confidence, label in CONFIDENCE_LABELS.items()
         ],
-        _stop_row(),
+        [
+            InlineKeyboardButton(f"⏭ Skip · {format_interval(skip_interval)}", callback_data=callback(SKIP, card_id)),
+            *_stop_row(),
+        ],
     ])
 
 

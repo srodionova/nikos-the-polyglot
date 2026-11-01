@@ -32,17 +32,18 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         cards, queue = await load_queue(repo, user, language.code, now)
         reviews = await repo.reviews_since(user.id, language.code, now - timedelta(days=HISTORY_DAYS))
         leeches = await repo.count_leeches(user.id, language.code)
+        sure_answers, sure_right = await repo.sure_answers(user.id, language.code)
 
     if not cards:
         await update.message.reply_text("📭 Your list is empty. Send me a word to add it.")
         return
 
     stats = compute_stats(cards, queue, reviews, now, user.tz)
-    html = render(stats, language.label, leeches)
+    html = render(stats, language.label, leeches, sure_answers, sure_right)
     await update.message.reply_text(html, parse_mode=ParseMode.HTML)
 
 
-def render(stats: Stats, language_label: str, leeches: int = 0) -> str:
+def render(stats: Stats, language_label: str, leeches: int = 0, sure_answers: int = 0, sure_right: int = 0) -> str:
     total = sum(stats.stages.values())
 
     lines = [
@@ -70,6 +71,8 @@ def render(stats: Stats, language_label: str, leeches: int = 0) -> str:
     if stats.streak_days:
         lines.append(f"🔥 Streak: {stats.streak_days} {'day' if stats.streak_days == 1 else 'days'}")
 
+    if sure_answers:
+        lines.append(f"🎯 When you felt sure: {sure_right / sure_answers:.0%} right ({sure_answers})")
     if leeches:
         lines.append(f"🩹 Tricky words with extra help: {leeches}")
 

@@ -12,6 +12,7 @@ from telegram.ext import ApplicationHandlerStop
 
 from language_learning_bot.bot.handlers import review
 from language_learning_bot.bot.keyboards import review as kb
+from language_learning_bot.models.review import Confidence
 from language_learning_bot.config import settings
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.models import Direction, PartOfSpeech, QuizMode, ReviewCard, ReviewLog, Word
@@ -303,6 +304,31 @@ async def test_listen_says_so_when_the_audio_fails(sessionmaker, context, monkey
     assert "Couldn't make the audio" in context.bot.send_message.await_args.args[1]
 
 
+async def test_confidence_is_logged_and_a_sure_mistake_is_pointed_out(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω")
+
+    await start_review(context)
+    card_id = challenge(context).card_id
+    query = await tap(context, kb.SHOW, card_id, Confidence.SURE.value)
+    assert "👉" in screen(query)  # the same tap reveals the answer
+
+    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Again)
+
+    assert "You felt sure" in screen(query)
+    assert (await logs(sessionmaker))[0].confidence == Confidence.SURE
+
+
+async def test_unsure_mistake_gets_no_remark(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω", "τρώω")
+
+    await start_review(context)
+    card_id = challenge(context).card_id
+    await tap(context, kb.SHOW, card_id, Confidence.NO_IDEA.value)
+    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Again)
+
+    assert "You felt sure" not in screen(query)
+
+
 async def test_stale_button_is_rejected(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)
@@ -542,8 +568,8 @@ async def test_skip_button_shows_interval(sessionmaker, context):
 
     keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
     labels = [b.text for row in keyboard.inline_keyboard for b in row]
-    assert labels[0] == "👀 Show answer"
-    assert labels[1].startswith("⏭ Skip · ") and labels[1].endswith("d")
+    assert labels[:3] == ["😎 Sure", "🤔 Maybe", "🤷 No idea"]
+    assert labels[3].startswith("⏭ Skip · ") and labels[3].endswith("d")
 
 
 async def test_skip_not_accepted_for_quiz_modes(sessionmaker, context):

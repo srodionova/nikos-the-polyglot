@@ -67,6 +67,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Audio** — 🔊 Listen on answer cards sends the word and first example as a voice message (M4A from macOS `say`, kept in `data/audio`), deleted on moving on so it doesn't pile up under the session message. A button rather than sending it every time: Telegram doesn't autoplay, and most cards don't need it. /practice gets 🎧 Dictation, not part of Mixed since it needs sound.
 - [x] **Search in /list** — a 🔎 button next to the list, on top of `/list word`; inflected forms are found too.
 - [x] **Leech handling** — a word failed on 3 different days (not 3 times in its first session) gets reworked by a background job: a new memory hook, a very simple example and, if the learner has a look-alike, a 🩹 contrast line. After 3 more failed days it gets another go. /stats counts them.
+- [x] **Confidence check** — flashcards swap "Show answer" for 😎 Sure / 🤔 Maybe / 🤷 No idea, which also reveal the answer, so it adds no extra tap. Logged per answer; a confident mistake gets a note, and /stats shows how often "sure" was right. Doesn't affect scheduling.
 
 ### Sources checked and rejected
 

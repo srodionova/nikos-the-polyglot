@@ -34,7 +34,7 @@ from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
-from language_learning_bot.models.review import Direction, QuizMode, ReviewCard
+from language_learning_bot.models.review import Confidence, Direction, QuizMode, ReviewCard
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
@@ -82,6 +82,7 @@ class Challenge:
     expected: str | None = None                       # typing / fill the gap
     lemma: str | None = None                          # fill the gap: the dictionary form
     skip_rating: fsrs.Rating | None = None            # flashcard: what "Skip" counts as
+    confidence: Confidence | None = None              # flashcard: how sure the learner felt
 
 
 @dataclass
@@ -231,6 +232,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     match action:
         case kb.SHOW:
+            challenge.confidence = Confidence(arg) if arg else None
             html, keyboard = await _flashcard_answer_screen(user, card_id)
 
         case kb.SKIP:
@@ -242,6 +244,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             rating = fsrs.Rating(arg)
             interval = await _record(user, review_session, rating)
             result = _result_line(kb.RATING_LABELS[rating], interval)
+            if rating == fsrs.Rating.Again and challenge.confidence == Confidence.SURE:
+                # Mistakes made with confidence are the ones most worth a second look
+                result += "\n<i>😮 You felt sure about that one! It's coming back soon.</i>"
             html, keyboard = await _next_screen(context, user, result)
 
         case kb.CHOOSE:
@@ -370,7 +375,7 @@ async def _record(
             card = await repo.get(challenge.card_id, user.id)
             interval = scheduler.review(card, rating, now)
             duration_ms = int((now - challenge.shown_at).total_seconds() * 1000)
-            await repo.record(card, rating.value, challenge.mode, now, duration_ms)
+            await repo.record(card, rating.value, challenge.mode, now, duration_ms, challenge.confidence)
 
     review_session.reviewed += 1
     review_session.again += rating == fsrs.Rating.Again
@@ -562,7 +567,8 @@ def _question(
             challenge.skip_rating = fsrs.Rating.Easy if card.last_review is None else fsrs.Rating.Good
             skip_interval = scheduler.preview(card, now)[challenge.skip_rating]
             keyboard = kb.front_keyboard(card.id, skip_interval)
-            return language.render_front(data, recall=recall), keyboard, challenge
+            front = language.render_front(data, recall=recall)
+            return f"{front}\n\n<i>Do you know it? Tap to see the answer.</i>", keyboard, challenge
 
 
 def _distractors(language: LanguageProfile, card: ReviewCard, all_cards: list[ReviewCard], recall: bool) -> list[str]:

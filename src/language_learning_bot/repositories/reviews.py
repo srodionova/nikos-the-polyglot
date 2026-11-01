@@ -1,11 +1,11 @@
 from datetime import datetime
 
 import fsrs
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, selectinload
 
-from language_learning_bot.models.review import QuizMode, ReviewCard, ReviewLog
+from language_learning_bot.models.review import Confidence, QuizMode, ReviewCard, ReviewLog
 from language_learning_bot.models.word import Word
 
 
@@ -105,6 +105,7 @@ class ReviewRepository:
         mode: QuizMode,
         reviewed_at: datetime,
         duration_ms: int | None,
+        confidence: int | None = None,
     ) -> None:
         """Persist the card's updated FSRS state together with a log entry."""
 
@@ -114,6 +115,7 @@ class ReviewRepository:
             mode=mode,
             reviewed_at=reviewed_at,
             duration_ms=duration_ms,
+            confidence=confidence,
         ))
 
         await self.session.commit()
@@ -145,3 +147,21 @@ class ReviewRepository:
         )
 
         return result.scalar_one()
+
+    async def sure_answers(self, user_id: int, language: str) -> tuple[int, int]:
+        """(flashcards answered feeling sure, how many of those were right)."""
+
+        right = func.sum(case((ReviewLog.rating != fsrs.Rating.Again.value, 1), else_=0))
+        result = await self.session.execute(
+            select(func.count(ReviewLog.id), right)
+            .join(ReviewCard, ReviewCard.id == ReviewLog.review_card_id)
+            .join(Word, Word.id == ReviewCard.word_id)
+            .where(
+                Word.user_id == user_id,
+                Word.language == language,
+                ReviewLog.confidence == Confidence.SURE.value,
+            )
+        )
+
+        answers, correct = result.one()
+        return answers, correct or 0

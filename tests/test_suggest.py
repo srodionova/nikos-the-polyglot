@@ -7,6 +7,7 @@ import xlwt
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from language_learning_bot.bot.handlers import bundle, suggest
+from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
@@ -164,3 +165,24 @@ async def test_missing_list_says_how_to_build_it(sessionmaker):
     query = await tap_level(make_context({}), "A1")
 
     assert "uv run import-dictionary el" in query.edit_message_text.await_args.args[0]
+
+
+async def test_in_the_learners_language(sessionmaker, levels):
+    set_language("ru")
+    try:
+        update = MagicMock()
+        update.effective_user.id = TELEGRAM_ID
+        update.message.reply_text = AsyncMock()
+        await suggest.suggest_command(update, make_context(levels))
+        assert "Для какого уровня" in update.message.reply_text.await_args.args[0]
+        assert "греческий" in update.message.reply_text.await_args.args[0]
+
+        query = await tap_level(make_context(levels), "A1")
+        preview = query.message.edit_text.await_args
+        assert preview.args[0].startswith("📦 <b>греческий, A1</b> · слов: 1")
+        assert preview.kwargs["reply_markup"].inline_keyboard[0][0].text == "➕ Добавить новые: 1"
+
+        query = await tap_level(make_context(levels), "B1")
+        assert "уровня B1" in query.edit_message_text.await_args.args[0]
+    finally:
+        set_language(None)

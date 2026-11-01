@@ -13,6 +13,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 from language_learning_bot.bot.handlers.add_word import GENERATOR_KEY
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.models.user import User
@@ -36,15 +37,6 @@ CANCEL = "cancel"
 MESSAGE_LIMIT = 3800
 MAX_PENDING = 5
 
-USAGE = (
-    "📦 <b>Word bundles</b>\n"
-    "Send /bundle and a topic, and I'll pick the words for you:\n"
-    "<i>/bundle top 50 slang words</i>\n"
-    "<i>/bundle kitchen</i>\n"
-    "<i>/bundle phrasal verbs for work</i>\n\n"
-    f"Add a number for the size (up to {MAX_SIZE}); you'll see the list before anything is added."
-)
-
 
 async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = await _load_user(update.effective_user.id)
@@ -59,7 +51,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     topic = " ".join(context.args).strip()
     if not topic:
-        await update.message.reply_text(USAGE, parse_mode=ParseMode.HTML)
+        await update.message.reply_text(t("bundle.usage", max_size=MAX_SIZE), parse_mode=ParseMode.HTML)
         return
 
     language = STUDY_LANGUAGES[user.study_language]
@@ -101,19 +93,22 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if pending is None:
         # Already handled, or the bot restarted since the preview
         await query.edit_message_reply_markup(reply_markup=None)
-        await query.message.reply_text("This list is no longer available. Send /bundle again.")
+        await query.message.reply_text(t("bundle.expired"))
         return
 
     if action == CANCEL:
-        await query.edit_message_text(query.message.text_html + "\n\n<i>✖️ Not added</i>", parse_mode=ParseMode.HTML)
+        await query.edit_message_text(
+            f"{query.message.text_html}\n\n<i>{t('bundle.not_added')}</i>",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     user = await _load_user(query.from_user.id)
     added, total = await _add_all(user, pending)
+    result = t("bundle.added_one", total=total) if added == 1 else t("bundle.added_many", count=added, total=total)
     await query.edit_message_text(
-        query.message.text_html
-        + f"\n\n<i>✅ Added {added} {'word' if added == 1 else 'words'} · {total} in your list.</i>\n"
-        f"<i>New words come into /review up to {settings.new_cards_per_day} a day.</i>",
+        f"{query.message.text_html}\n\n<i>{result}</i>\n"
+        f"<i>{t('bundle.daily_limit', per_day=settings.new_cards_per_day)}</i>",
         parse_mode=ParseMode.HTML,
     )
 
@@ -127,12 +122,12 @@ async def show_preview(
 ) -> None:
     new_keys = {(card.lemma, card.part_of_speech) for card in new_cards}
 
-    lines = [f"📦 <b>{escape(bundle.title)}</b> · {len(bundle.cards)} words", ""]
+    lines = [f"📦 <b>{escape(bundle.title)}</b> · {t('bundle.word_count', count=len(bundle.cards))}", ""]
     for number, card in enumerate(bundle.cards, start=1):
         saved = "" if (card.lemma, card.part_of_speech) in new_keys else " ✓"
         lines.append(f"{number}. <b>{escape(language.headword(card))}</b> — {escape(card.translation)}{saved}")
     if len(new_cards) < len(bundle.cards):
-        lines += ["", "<i>✓ already in your list</i>"]
+        lines += ["", f"<i>{t('bundle.already_saved')}</i>"]
 
     chunks = _split(lines)
     for chunk in chunks[:-1]:
@@ -146,11 +141,11 @@ async def show_preview(
         while len(pending) > MAX_PENDING:
             pending.pop(next(iter(pending)))
         keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"➕ Add {len(new_cards)} new", callback_data=f"{BUNDLE_PREFIX}{ADD}:{bundle_id}"),
-            InlineKeyboardButton("✖️ Cancel", callback_data=f"{BUNDLE_PREFIX}{CANCEL}:{bundle_id}"),
+            InlineKeyboardButton(t("button.add_new", count=len(new_cards)), callback_data=f"{BUNDLE_PREFIX}{ADD}:{bundle_id}"),
+            InlineKeyboardButton(t("button.cancel_bundle"), callback_data=f"{BUNDLE_PREFIX}{CANCEL}:{bundle_id}"),
         ]])
     else:
-        chunks[-1] += "\n\n<i>You have all of these already.</i>"
+        chunks[-1] += f"\n\n<i>{t('bundle.have_all')}</i>"
 
     if len(chunks) == 1:
         await status.edit_text(chunks[0], parse_mode=ParseMode.HTML, reply_markup=keyboard)

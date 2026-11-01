@@ -1,5 +1,7 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from language_learning_bot.i18n import t
+
 REMINDERS_PREFIX = "rem:"
 
 SET_HOUR = "h"         # arg: hour 0-23
@@ -41,8 +43,8 @@ def settings_keyboard(current_hour: int | None) -> InlineKeyboardMarkup:
         hours[:3],
         hours[3:],
         [
-            InlineKeyboardButton(f"{off_mark}🔕 Off", callback_data=callback(OFF)),
-            InlineKeyboardButton("🌍 Time zone", callback_data=callback(TIMEZONE_MENU)),
+            InlineKeyboardButton(f"{off_mark}{t('button.off')}", callback_data=callback(OFF)),
+            InlineKeyboardButton(t("button.time_zone"), callback_data=callback(TIMEZONE_MENU)),
         ],
     ])
 
@@ -54,7 +56,7 @@ def timezone_keyboard() -> InlineKeyboardMarkup:
     ]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     rows.append([
-        InlineKeyboardButton("✍️ Other…", callback_data=callback(OTHER_TIMEZONE)),
-        InlineKeyboardButton("↩️ Back", callback_data=callback(BACK)),
+        InlineKeyboardButton(t("button.other_zone"), callback_data=callback(OTHER_TIMEZONE)),
+        InlineKeyboardButton(t("button.back"), callback_data=callback(BACK)),
     ])
     return InlineKeyboardMarkup(rows)

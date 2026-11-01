@@ -1,5 +1,6 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import EditableField
 
 ADD_PREFIX = "add:"
@@ -40,25 +41,25 @@ def preview_keyboard(
     rows = []
 
     if can_save:
-        top = [InlineKeyboardButton("✅ Save", callback_data=callback(SAVE, draft_id))]
+        top = [InlineKeyboardButton(t("button.save"), callback_data=callback(SAVE, draft_id))]
         if can_regenerate:
-            top.append(InlineKeyboardButton("🔄 Regenerate", callback_data=callback(REGENERATE, draft_id)))
+            top.append(InlineKeyboardButton(t("button.regenerate"), callback_data=callback(REGENERATE, draft_id)))
         rows.append(top)
 
     if total > 1:
         rows.append([InlineKeyboardButton(
-            f"🔀 Other meaning ({position + 1}/{total})",
+            t("button.other_meaning", position=position + 1, total=total),
             callback_data=callback(NEXT_MEANING, draft_id),
         )])
 
     if can_ask_agent:
         # The dictionary's card may not be the word meant: look up exactly what was typed
-        rows.append([InlineKeyboardButton("🤖 Ask AI", callback_data=callback(ASK_AGENT, draft_id))])
+        rows.append([InlineKeyboardButton(t("button.ask_ai"), callback_data=callback(ASK_AGENT, draft_id))])
 
     if can_save:
         rows.append([
-            InlineKeyboardButton("✏️ Edit", callback_data=callback(EDIT, draft_id)),
-            InlineKeyboardButton("🗑 Discard", callback_data=callback(DISCARD, draft_id)),
+            InlineKeyboardButton(t("button.edit"), callback_data=callback(EDIT, draft_id)),
+            InlineKeyboardButton(t("button.discard"), callback_data=callback(DISCARD, draft_id)),
         ])
 
     return InlineKeyboardMarkup(rows) if rows else None
@@ -72,27 +73,27 @@ def edit_menu_keyboard(
 ) -> InlineKeyboardMarkup:
 
     buttons = [
-        InlineKeyboardButton(field.label, callback_data=callback(EDIT_FIELD, draft_id, field.key))
+        InlineKeyboardButton(t(f"field.{field.key}"), callback_data=callback(EDIT_FIELD, draft_id, field.key))
         for field in fields
     ]
     # Two fields per row
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
 
     if can_describe_change:
-        rows.append([InlineKeyboardButton("💬 Ask Claude to change…", callback_data=callback(EDIT_FEEDBACK, draft_id))])
+        rows.append([InlineKeyboardButton(t("button.ask_change"), callback_data=callback(EDIT_FEEDBACK, draft_id))])
 
-    rows.append([InlineKeyboardButton("↩️ Back to card", callback_data=callback(CANCEL_EDIT, draft_id))])
+    rows.append([InlineKeyboardButton(t("button.back_to_card"), callback_data=callback(CANCEL_EDIT, draft_id))])
     return InlineKeyboardMarkup(rows)
 
 
 def not_found_keyboard(draft_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("🤖 Ask AI", callback_data=callback(ASK_AGENT, draft_id)),
-        InlineKeyboardButton("⏭ Skip", callback_data=callback(SKIP_AGENT, draft_id)),
+        InlineKeyboardButton(t("button.ask_ai"), callback_data=callback(ASK_AGENT, draft_id)),
+        InlineKeyboardButton(t("button.skip"), callback_data=callback(SKIP_AGENT, draft_id)),
     ]])
 
 
 def cancel_edit_keyboard(draft_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("↩️ Back to card", callback_data=callback(CANCEL_EDIT, draft_id))],
+        [InlineKeyboardButton(t("button.back_to_card"), callback_data=callback(CANCEL_EDIT, draft_id))],
     ])

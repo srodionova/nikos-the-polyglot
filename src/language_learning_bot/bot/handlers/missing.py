@@ -7,6 +7,7 @@ from telegram.constants import ParseMode
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
 from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.i18n import t
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.models.user import User
@@ -42,8 +43,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.edit_message_text(
             "🗑 Clear the whole list of words to describe later?",
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("🗑 Yes, clear", callback_data=MISSING_PREFIX + CONFIRM_CLEAR),
-                InlineKeyboardButton("Cancel", callback_data=MISSING_PREFIX + CANCEL),
+                InlineKeyboardButton(t("button.confirm_clear"), callback_data=MISSING_PREFIX + CONFIRM_CLEAR),
+                InlineKeyboardButton(t("button.cancel"), callback_data=MISSING_PREFIX + CANCEL),
             ]]),
         )
         return
@@ -76,7 +77,7 @@ async def _list_screen(user: User) -> tuple[str, InlineKeyboardMarkup | None]:
     if len(missing) > MAX_SHOWN:
         lines.append(f"… and {len(missing) - MAX_SHOWN} more")
 
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Clear list", callback_data=MISSING_PREFIX + CLEAR)]])
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(t("button.clear_list"), callback_data=MISSING_PREFIX + CLEAR)]])
     return "\n".join(lines), keyboard
 
 

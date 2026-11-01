@@ -1,5 +1,6 @@
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import EditableField
 
 WORDS_PREFIX = "words:"
@@ -37,10 +38,10 @@ def parse_callback(data: str) -> tuple[str, int | None, str | None]:
 def _search_row(searching: bool) -> list[InlineKeyboardButton]:
     if searching:
         return [
-            InlineKeyboardButton("🔎 New search", callback_data=callback(SEARCH)),
-            InlineKeyboardButton("✖️ Show all", callback_data=callback(SHOW_ALL)),
+            InlineKeyboardButton(t("button.new_search"), callback_data=callback(SEARCH)),
+            InlineKeyboardButton(t("button.show_all"), callback_data=callback(SHOW_ALL)),
         ]
-    return [InlineKeyboardButton("🔎 Search", callback_data=callback(SEARCH))]
+    return [InlineKeyboardButton(t("button.search"), callback_data=callback(SEARCH))]
 
 
 def list_keyboard(word_ids: list[int], page: int, pages: int, searching: bool = False) -> InlineKeyboardMarkup:
@@ -52,9 +53,9 @@ def list_keyboard(word_ids: list[int], page: int, pages: int, searching: bool = 
 
     navigation = []
     if page > 0:
-        navigation.append(InlineKeyboardButton("◀ Previous", callback_data=callback(PAGE, arg=page - 1)))
+        navigation.append(InlineKeyboardButton(t("button.previous_page"), callback_data=callback(PAGE, arg=page - 1)))
     if page < pages - 1:
-        navigation.append(InlineKeyboardButton("Next ▶", callback_data=callback(PAGE, arg=page + 1)))
+        navigation.append(InlineKeyboardButton(t("button.next_page"), callback_data=callback(PAGE, arg=page + 1)))
     if navigation:
         rows.append(navigation)
 
@@ -67,37 +68,37 @@ def no_results_keyboard() -> InlineKeyboardMarkup:
 
 
 def cancel_search_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("↩️ Back to list", callback_data=callback(BACK_TO_LIST))]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton(t("button.back_to_list"), callback_data=callback(BACK_TO_LIST))]])
 
 
 def word_keyboard(word_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("✏️ Edit", callback_data=callback(EDIT, word_id)),
-            InlineKeyboardButton("🗑 Delete", callback_data=callback(DELETE, word_id)),
+            InlineKeyboardButton(t("button.edit"), callback_data=callback(EDIT, word_id)),
+            InlineKeyboardButton(t("button.delete"), callback_data=callback(DELETE, word_id)),
         ],
-        [InlineKeyboardButton("↩️ Back to list", callback_data=callback(BACK_TO_LIST))],
+        [InlineKeyboardButton(t("button.back_to_list"), callback_data=callback(BACK_TO_LIST))],
     ])
 
 
 def edit_menu_keyboard(word_id: int, fields: list[EditableField]) -> InlineKeyboardMarkup:
     buttons = [
-        InlineKeyboardButton(field.label, callback_data=callback(FIELD, word_id, field.key))
+        InlineKeyboardButton(t(f"field.{field.key}"), callback_data=callback(FIELD, word_id, field.key))
         for field in fields
     ]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
-    rows.append([InlineKeyboardButton("↩️ Back", callback_data=callback(BACK_TO_WORD, word_id))])
+    rows.append([InlineKeyboardButton(t("button.back"), callback_data=callback(BACK_TO_WORD, word_id))])
     return InlineKeyboardMarkup(rows)
 
 
 def back_to_word_keyboard(word_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("↩️ Back", callback_data=callback(BACK_TO_WORD, word_id))],
+        [InlineKeyboardButton(t("button.back"), callback_data=callback(BACK_TO_WORD, word_id))],
     ])
 
 
 def confirm_delete_keyboard(word_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("🗑 Yes, delete", callback_data=callback(CONFIRM_DELETE, word_id)),
-        InlineKeyboardButton("Cancel", callback_data=callback(BACK_TO_WORD, word_id)),
+        InlineKeyboardButton(t("button.confirm_delete"), callback_data=callback(CONFIRM_DELETE, word_id)),
+        InlineKeyboardButton(t("button.cancel"), callback_data=callback(BACK_TO_WORD, word_id)),
     ]])

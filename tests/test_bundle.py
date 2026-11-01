@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from language_learning_bot.bot.handlers import bundle
+from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
@@ -194,6 +195,15 @@ async def test_long_list_is_split_into_messages(sessionmaker):
 async def test_usage_without_topic(sessionmaker):
     message, _ = await run_command(make_context(FakeSource()))
     assert "/bundle top 50 slang words" in message.reply_text.await_args.args[0]
+
+
+async def test_usage_in_the_learners_language(sessionmaker):
+    set_language("ru")
+    try:
+        message, _ = await run_command(make_context(FakeSource()))
+    finally:
+        set_language(None)
+    assert "/bundle топ 50 сленговых слов" in message.reply_text.await_args.args[0]
 
 
 async def test_needs_the_ai(sessionmaker):

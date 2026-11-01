@@ -69,6 +69,11 @@ class UserRepository:
 
         return user
 
+    async def with_native_language(self) -> list[User]:
+        result = await self.session.execute(select(User).where(User.native_language.is_not(None)))
+
+        return list(result.scalars())
+
     async def with_reminders(self) -> list[User]:
 
         result = await self.session.execute(

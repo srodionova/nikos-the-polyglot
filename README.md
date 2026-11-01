@@ -5,6 +5,9 @@ Greek (translations in English) and English (translations in Russian). See [PLAN
 
 Audio (🔊 Listen, 🎧 Dictation) uses the macOS `say` voices Melina and Daniel; elsewhere it's left out.
 
+To let learners use the bot in another language, copy `src/language_learning_bot/locales/en.json` to
+`<language code>.json` and translate it; it then appears in onboarding and `/settings`.
+
 ## Setup
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.

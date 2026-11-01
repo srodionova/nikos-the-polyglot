@@ -1,8 +1,8 @@
 import logging
 
-from telegram import BotCommand, Update
+from telegram import Update
 from telegram.error import TelegramError
-from telegram.ext import Application, ContextTypes
+from telegram.ext import Application, ContextTypes, TypeHandler
 
 from language_learning_bot.bot.handlers import (
     add_word,
@@ -16,9 +16,12 @@ from language_learning_bot.bot.handlers import (
     suggest,
     words,
 )
+from language_learning_bot.bot.commands import set_chat_menu, set_default_menus
 from language_learning_bot.config import settings
-from language_learning_bot.db.session import engine
+from language_learning_bot.db.session import SessionLocal, engine
+from language_learning_bot.i18n import set_language
 from language_learning_bot.languages import STUDY_LANGUAGES
+from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.bundles import AgentBundleSource
 from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
@@ -39,21 +42,15 @@ from language_learning_bot.services.memory_hooks import AgentHookSource, fill_ne
 logger = logging.getLogger(__name__)
 
 HOOK_INTERVAL_SECONDS = 60
+LANGUAGE_HANDLER_GROUP = -100
 
 
 async def _on_startup(application: Application) -> None:
-    await application.bot.set_my_commands([
-        BotCommand("review", "Review words that are due"),
-        BotCommand("practice", "Quiz yourself in a mode you pick"),
-        BotCommand("bundle", "Add words for a topic, e.g. /bundle top 50 slang words"),
-        BotCommand("suggest", "Words for your level"),
-        BotCommand("list", "Browse, search and edit your words"),
-        BotCommand("stats", "Your progress"),
-        BotCommand("missing", "Words the dictionary didn't have"),
-        BotCommand("reminders", "Daily reminder and time zone"),
-        BotCommand("settings", "Change languages"),
-        BotCommand("info", "What can this bot do?"),
-    ])
+    await set_default_menus(application.bot)
+    async with SessionLocal() as session:
+        learners = await UserRepository(session).with_native_language()
+    for user in learners:
+        await set_chat_menu(application.bot, user.telegram_id, user.native_language)
 
 
 async def _on_shutdown(application: Application) -> None:
@@ -86,6 +83,8 @@ def build_application() -> Application:
         if levels_path(code).exists()
     }
 
+    # First for every update: keyboards are built in the learner's language
+    application.add_handler(TypeHandler(Update, _set_language), group=LANGUAGE_HANDLER_GROUP)
     application.add_handlers(start.handlers)
     application.add_handlers(info.handlers)
     application.add_handlers(bundle.handlers)
@@ -164,6 +163,14 @@ def _example_finder(application: Application, use_ai: bool) -> ExampleFinder:
 
 async def _fill_examples(context: ContextTypes.DEFAULT_TYPE) -> None:
     await context.job.data.fill_next_batch()
+
+
+async def _set_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user is None:
+        return
+    async with SessionLocal() as session:
+        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+    set_language(user.native_language if user else None)
 
 
 async def _help_with_leeches(context: ContextTypes.DEFAULT_TYPE) -> None:

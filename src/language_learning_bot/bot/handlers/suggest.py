@@ -9,6 +9,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 from language_learning_bot.bot.handlers.add_word import GENERATOR_KEY
 from language_learning_bot.bot.handlers.bundle import show_preview
 from language_learning_bot.db.session import SessionLocal
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.users import UserRepository
@@ -41,8 +42,7 @@ async def suggest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         for i in range(0, len(LEVELS), 3)
     ])
     await update.message.reply_text(
-        f"📈 Which {STUDY_LANGUAGES[user.study_language].name} level should I suggest words for?\n"
-        "A1 is the beginning, C2 is nearly native.",
+        t("suggest.choose_level", language=_language_name(user.study_language)),
         reply_markup=keyboard,
     )
 
@@ -60,7 +60,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     store = generator.dictionaries.get(language.code) if isinstance(generator, DictionaryCardGenerator) else None
     if level_list is None or store is None:
         await query.edit_message_text(
-            f"The {language.name} word lists aren't installed yet: uv run import-dictionary {language.code}"
+            t("suggest.not_installed", language=_language_name(language.code), code=language.code)
         )
         return
 
@@ -70,17 +70,21 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     waiting = [word for word in level_list.words(level) if word.lemma not in known][:POOL_SIZE]
     if not waiting:
-        await query.edit_message_text(f"🎉 You have every {level} word already. Try the next level: /suggest")
+        await query.edit_message_text(t("suggest.level_done", level=level))
         return
 
     # Dictionary lookups are blocking SQLite calls
     cards = await asyncio.to_thread(_cards, _random.sample(waiting, len(waiting)), store)
     if not cards:
-        await query.edit_message_text(f"🤷 I have no cards for the {level} words left. Try the next level: /suggest")
+        await query.edit_message_text(t("suggest.no_cards", level=level))
         return
 
-    bundle = Bundle(f"{language.name} {level}", cards)
+    bundle = Bundle(t("suggest.title", language=_language_name(language.code), level=level), cards)
     await show_preview(query.message, context, language, bundle, cards)
+
+
+def _language_name(code: str) -> str:
+    return t(f"language.{code}")
 
 
 def _cards(words: list[LevelWord], store: DictionaryStore) -> list[CardData]:

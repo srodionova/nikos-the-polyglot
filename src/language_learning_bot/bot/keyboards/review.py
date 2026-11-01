@@ -3,6 +3,7 @@ from datetime import timedelta
 import fsrs
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from language_learning_bot.i18n import t
 from language_learning_bot.models.review import Confidence
 from language_learning_bot.services.review.practice import PracticeMode
 from language_learning_bot.services.review.scheduler import format_interval
@@ -29,20 +30,18 @@ RATING_EMOJI = {
     fsrs.Rating.Easy: "😎",
 }
 
-CONFIDENCE_LABELS = {
-    Confidence.SURE: "😎 Sure",
-    Confidence.MAYBE: "🤔 Maybe",
-    Confidence.NO_IDEA: "🤷 No idea",
+CONFIDENCE_KEYS = {
+    Confidence.SURE: "confidence.sure",
+    Confidence.MAYBE: "confidence.maybe",
+    Confidence.NO_IDEA: "confidence.no_idea",
 }
 
-RATING_LABELS = {
-    fsrs.Rating.Again: "❌ Again",
-    fsrs.Rating.Hard: "😬 Hard",
-    fsrs.Rating.Good: "🙂 Good",
-    fsrs.Rating.Easy: "😎 Easy",
+RATING_KEYS = {
+    fsrs.Rating.Again: "rating.again",
+    fsrs.Rating.Hard: "rating.hard",
+    fsrs.Rating.Good: "rating.good",
+    fsrs.Rating.Easy: "rating.easy",
 }
-
-RATING_LEGEND = "❌ forgot · 😬 hard · 🙂 good · 😎 easy"
 
 
 def callback(action: str, card_id: int | None = None, arg: int | None = None) -> str:
@@ -63,24 +62,27 @@ def parse_callback(data: str) -> tuple[str, int | None, int | None]:
 
 def _stop_row(listen_to: int | None = None) -> list[InlineKeyboardButton]:
     """`listen_to`: a card id, to add a Listen button."""
-    row = [InlineKeyboardButton("⏹ Stop", callback_data=callback(STOP))]
+    row = [InlineKeyboardButton(t("button.stop"), callback_data=callback(STOP))]
     if listen_to is not None:
-        row.insert(0, InlineKeyboardButton("🔊 Listen", callback_data=callback(LISTEN, listen_to)))
+        row.insert(0, InlineKeyboardButton(t("button.listen"), callback_data=callback(LISTEN, listen_to)))
     return row
 
 
 def next_batch_keyboard(size: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton(f"▶️ Next {size}", callback_data=callback(MORE))]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton(t("button.next_batch", size=size), callback_data=callback(MORE))]])
 
 
 def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(label, callback_data=callback(SHOW, card_id, confidence.value))
-            for confidence, label in CONFIDENCE_LABELS.items()
+            InlineKeyboardButton(t(key), callback_data=callback(SHOW, card_id, confidence.value))
+            for confidence, key in CONFIDENCE_KEYS.items()
         ],
         [
-            InlineKeyboardButton(f"⏭ Skip · {format_interval(skip_interval)}", callback_data=callback(SKIP, card_id)),
+            InlineKeyboardButton(
+                t("button.skip_interval", interval=format_interval(skip_interval)),
+                callback_data=callback(SKIP, card_id),
+            ),
             *_stop_row(),
         ],
     ])
@@ -111,7 +113,7 @@ def choice_keyboard(card_id: int, options: list[str]) -> InlineKeyboardMarkup:
         for index, option in enumerate(options)
     ]
     rows.append([
-        InlineKeyboardButton("🤷 Don't know", callback_data=callback(DONT_KNOW, card_id)),
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
         *_stop_row(),
     ])
     return InlineKeyboardMarkup(rows)
@@ -119,24 +121,24 @@ def choice_keyboard(card_id: int, options: list[str]) -> InlineKeyboardMarkup:
 
 def typing_keyboard(card_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("🤷 Don't know", callback_data=callback(DONT_KNOW, card_id)),
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
         *_stop_row(),
     ]])
 
 
 def after_mistake_keyboard(card_id: int, *, can_override: bool, listen: bool = False) -> InlineKeyboardMarkup:
-    row = [InlineKeyboardButton("▶ Next", callback_data=callback(NEXT, card_id))]
+    row = [InlineKeyboardButton(t("button.next"), callback_data=callback(NEXT, card_id))]
     if can_override:
-        row.append(InlineKeyboardButton("✋ I was right", callback_data=callback(I_WAS_RIGHT, card_id)))
+        row.append(InlineKeyboardButton(t("button.i_was_right"), callback_data=callback(I_WAS_RIGHT, card_id)))
     return InlineKeyboardMarkup([row, _stop_row(card_id if listen else None)])
 
 
 def practice_menu_keyboard() -> InlineKeyboardMarkup:
-    def button(label: str, mode: PracticeMode) -> InlineKeyboardButton:
-        return InlineKeyboardButton(label, callback_data=PRACTICE_PREFIX + mode.value)
+    def button(key: str, mode: PracticeMode) -> InlineKeyboardButton:
+        return InlineKeyboardButton(t(key), callback_data=PRACTICE_PREFIX + mode.value)
 
     return InlineKeyboardMarkup([
-        [button("🔀 Mixed", PracticeMode.MIXED), button("🔤 Multiple choice", PracticeMode.MULTIPLE_CHOICE)],
-        [button("📝 Fill the gap", PracticeMode.FILL_GAP), button("✍️ Typing", PracticeMode.TYPING)],
-        [button("🧩 Forms", PracticeMode.FORMS), button("🎧 Dictation", PracticeMode.DICTATION)],
+        [button("practice.mixed", PracticeMode.MIXED), button("practice.mc", PracticeMode.MULTIPLE_CHOICE)],
+        [button("practice.gap", PracticeMode.FILL_GAP), button("practice.typing", PracticeMode.TYPING)],
+        [button("practice.forms", PracticeMode.FORMS), button("practice.dictation", PracticeMode.DICTATION)],
     ])

@@ -32,6 +32,7 @@ from language_learning_bot.bot.keyboards import review as kb
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
+from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.models.review import Confidence, Direction, QuizMode, ReviewCard
@@ -243,7 +244,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         case kb.RATE:
             rating = fsrs.Rating(arg)
             interval = await _record(user, review_session, rating)
-            result = _result_line(kb.RATING_LABELS[rating], interval)
+            result = _result_line(t(kb.RATING_KEYS[rating]), interval)
             if rating == fsrs.Rating.Again and challenge.confidence == Confidence.SURE:
                 # Mistakes made with confidence are the ones most worth a second look
                 result += "\n<i>😮 You felt sure about that one! It's coming back soon.</i>"
@@ -474,12 +475,12 @@ def _next_practice_screen(
 
     number = practice.total - len(practice.items)
     lines = [result_line, ""] if result_line else []
-    label = PRACTICE_LABELS.get(challenge.mode) or _direction_label(user, card)
+    label = t(PRACTICE_LABELS[challenge.mode]) if challenge.mode in PRACTICE_LABELS else _direction_label(user, card)
     lines += [label, "", question, "", f"<i>🏋️ Practice · {number} / {practice.total}</i>"]
     return "\n".join(lines), keyboard
 
 
-PRACTICE_LABELS = {QuizMode.FORM: "🧩 Forms", QuizMode.DICTATION: "🎧 Dictation"}
+PRACTICE_LABELS = {QuizMode.FORM: "practice.forms", QuizMode.DICTATION: "practice.dictation"}
 
 
 def _question(
@@ -603,7 +604,7 @@ async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, Inlin
         _render_answer(user, card),
         "",
         "<i>How well did you remember?</i>",
-        f"<i>{kb.RATING_LEGEND}</i>",
+        f"<i>{t('rating.legend')}</i>",
     ])
 
     listen = audio.available(STUDY_LANGUAGES[user.study_language])

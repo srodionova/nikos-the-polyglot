@@ -18,7 +18,7 @@
     "📈 /suggest offers words for your level, A1 to C2."
   ],
   "info.adding_ai": [
-    "🧠 The AI gives each word an emoji and a memory hook, shown on the review answer.",
+    "🧠 The AI gives each word an emoji and a memory hook, shown on the review answer. Tap 🧠 👎 if one doesn't help, and you'll get another.",
     "🤖 <b>Ask AI</b> describes a word the dictionary doesn't have, or gets a better card when the dictionary picks the wrong word."
   ],
   "info.reviewing": [
@@ -49,6 +49,7 @@
   "info.title": "📖 <b>What can this bot do?</b>",
   "button.stop": "⏹ Stop",
   "button.listen": "🔊 Listen",
+  "button.bad_hook": "🧠 👎",
   "button.next_batch": "▶️ Next {size}",
   "button.skip": "⏭ Skip",
   "button.skip_interval": "⏭ Skip · {interval}",
@@ -201,6 +202,7 @@
   "review.here_is_answer": "🤷 <b>Here's the answer.</b>",
   "review.correct_answer": "Correct: <b>{answer}</b>",
   "review.no_audio": "⚠️ Couldn't make the audio right now.",
+  "review.hook_rejected": "🧠 Thanks! You'll get a different association next time.",
   "verdict.correct": "✅ Correct",
   "verdict.accent": "✅ Almost: check the accent, {answer}",
   "verdict.article": "✅ Almost: check the article, {answer}",

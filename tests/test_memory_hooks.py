@@ -79,6 +79,32 @@ async def test_failure_leaves_words_for_the_next_run(sessionmaker):
     assert await fill_next_batch(FakeSource()) == 2
 
 
+async def test_turned_down_hook_is_written_again_avoiding_the_old_idea(sessionmaker):
+    source = FakeSource()
+    while await fill_next_batch(source):
+        pass
+    async with sessionmaker() as session:
+        word = (await session.execute(select(Word).where(Word.lemma == "γράφω"))).scalar_one()
+        memory_hooks.reject(word)
+        await session.commit()
+
+    assert (await saved(sessionmaker))["γράφω"] == ("🌊", None)
+    async with sessionmaker() as session:
+        [waiting] = await WordRepository(session).without_memory_hook(10)
+    assert memory_hooks._word_json(waiting)["rejected"] == ["hook for γράφω"]
+
+
+def test_after_three_turned_down_hooks_the_word_goes_without():
+    word = Word(memory_hook="third", rejected_hooks=["first", "second"])
+
+    memory_hooks.reject(word)
+
+    assert word.memory_hook == ""
+    assert word.rejected_hooks == ["first", "second", "third"]
+    memory_hooks.reject(word)  # nothing left to turn down
+    assert word.rejected_hooks == ["first", "second", "third"]
+
+
 def test_answer_order_hook_examples_forms():
     card = CardData(
         lemma="θάλασσα", part_of_speech=PartOfSpeech.NOUN, translation="sea",

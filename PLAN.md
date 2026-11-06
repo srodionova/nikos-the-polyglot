@@ -71,6 +71,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **/suggest** — pick a CEFR level, get 15 words you don't have, previewed like a bundle. Both languages use KELLY lists. The Greek one has no direct download (CLARIN:EL), so it's a file in `data/`; without it, Greek levels are estimated from a subtitle frequency list counted per dictionary word and cut into KELLY-sized levels.
 - [x] **Instructions in your language** — onboarding and /settings ask for your own language first, then which to study (without your own). The whole bot follows that language, command menu included: English or Russian. Grammar descriptions from Wiktionary ("first-person singular simple past") stay in English, and so do cards' dictionary content. Each language is one file in `locales/`: adding a file adds the language.
 - [x] **Translation after dictation** — a right answer in 🎧 Dictation ends with the word's translation, since the mode never shows its meaning.
+- [x] **Better memory hooks** — the AI looks for a real shared root or international word first, then a sound-alike of most of the word, and leaves the hook out rather than force a pun. 🧠 👎 on an answer clears a bad hook; the background job writes another that avoids the turned-down ideas, and after 3 the word goes without.
 
 ### Sources checked and rejected
 

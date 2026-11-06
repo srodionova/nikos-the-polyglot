@@ -175,6 +175,42 @@ async def test_full_flashcard_round(sessionmaker, context):
     assert log.duration_ms is not None
 
 
+async def test_turning_down_a_memory_hook(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
+    async with sessionmaker() as session:
+        word = (await session.execute(select(Word))).scalar_one()
+        word.memory_hook = "a far-fetched pun"
+        await session.commit()
+
+    await start_review(context)
+    card_id = challenge(context).card_id
+    shown = await tap(context, kb.SHOW, card_id)
+    assert "🧠 a far-fetched pun" in screen(shown)
+    assert "🧠 👎" in buttons(shown)
+
+    update = MagicMock()
+    update.callback_query.data = kb.callback(kb.BAD_HOOK, card_id)
+    update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.answer = AsyncMock()
+    update.callback_query.edit_message_text = AsyncMock()
+    update.callback_query.message.text_html = screen(shown)
+    update.callback_query.message.reply_markup = shown.edit_message_text.await_args.kwargs["reply_markup"]
+    await review.on_callback(update, context)
+
+    query = update.callback_query
+    assert "far-fetched" not in screen(query)
+    assert "different association" in screen(query)
+    assert "🧠 👎" not in buttons(query)
+    assert "❌ 1m" in buttons(query)  # still waiting for the rating
+    async with sessionmaker() as session:
+        word = (await session.execute(select(Word))).scalar_one()
+    assert word.memory_hook is None
+    assert word.rejected_hooks == ["a far-fetched pun"]
+
+    await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+    assert len(await logs(sessionmaker)) == 1
+
+
 async def test_last_learning_card_comes_back_early_with_note(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)

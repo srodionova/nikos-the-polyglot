@@ -98,6 +98,13 @@ class Word(Base):
         nullable=True,
     )
 
+    # Hooks the learner turned down with 👎, so the next one tries a different idea
+    rejected_hooks: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default="[]",
+    )
+
     # A line telling a keeps-being-forgotten word from a look-alike (services/leeches.py)
     leech_hint: Mapped[str | None] = mapped_column(
         nullable=True,

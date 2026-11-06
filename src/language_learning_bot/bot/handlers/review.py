@@ -16,7 +16,7 @@ from enum import Enum, auto
 from html import escape
 
 import fsrs
-from telegram import InlineKeyboardMarkup, Message, Update
+from telegram import CallbackQuery, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -40,7 +40,7 @@ from language_learning_bot.models.user import User
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
-from language_learning_bot.services import audio
+from language_learning_bot.services import audio, memory_hooks
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review import scheduler
 from language_learning_bot.services.review.grading import Verdict, grade
@@ -228,6 +228,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _listen(context, user, review_session, card_id)
         return
 
+    if action == kb.BAD_HOOK:
+        await _reject_hook(query, user, card_id)
+        return
+
     await _clear_voice(context, review_session)
 
     match action:
@@ -317,7 +321,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 # Buttons that are valid while a question is on screen, per mode
 QUESTION_ACTIONS = {
-    QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE, kb.LISTEN},
+    QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE, kb.LISTEN, kb.BAD_HOOK},
     QuizMode.MULTIPLE_CHOICE: {kb.CHOOSE, kb.DONT_KNOW},
     QuizMode.FILL_GAP: {kb.DONT_KNOW},
     QuizMode.TYPING: {kb.DONT_KNOW},
@@ -330,8 +334,8 @@ def _accepts(challenge: Challenge, action: str) -> bool:
     if challenge.phase is Phase.QUESTION:
         return action in QUESTION_ACTIONS[challenge.mode]
     if challenge.phase is Phase.MISTAKE_PENDING:
-        return action in {kb.NEXT, kb.I_WAS_RIGHT, kb.LISTEN}
-    return action in {kb.NEXT, kb.LISTEN}
+        return action in {kb.NEXT, kb.I_WAS_RIGHT, kb.LISTEN, kb.BAD_HOOK}
+    return action in {kb.NEXT, kb.LISTEN, kb.BAD_HOOK}
 
 
 def _result_line(label: str, interval: timedelta | None) -> str:
@@ -614,7 +618,10 @@ async def _flashcard_answer_screen(user: User, card_id: int) -> tuple[str, Inlin
     ])
 
     listen = audio.available(STUDY_LANGUAGES[user.study_language])
-    return html, kb.rating_keyboard(card.id, scheduler.preview(card, utcnow()), listen=listen)
+    keyboard = kb.rating_keyboard(
+        card.id, scheduler.preview(card, utcnow()), listen=listen, hook=bool(card.word.memory_hook),
+    )
+    return html, keyboard
 
 
 async def _mistake_screen(
@@ -640,8 +647,28 @@ async def _mistake_screen(
         challenge.card_id,
         can_override=challenge.phase is Phase.MISTAKE_PENDING,
         listen=audio.available(STUDY_LANGUAGES[user.study_language]),
+        hook=bool(card.word.memory_hook),
     )
     return "\n".join(lines), keyboard
+
+
+async def _reject_hook(query: CallbackQuery, user: User, card_id: int) -> None:
+    """Swap the 🧠 line for a thank-you and drop the 👎; a new hook comes with the word's next review."""
+
+    async with SessionLocal() as session:
+        card = await ReviewRepository(session).get(card_id, user.id)
+        memory_hooks.reject(card.word)
+        await session.commit()
+
+    html = "\n".join(
+        f"<i>{t('review.hook_rejected')}</i>" if line.startswith("🧠 ") else line
+        for line in query.message.text_html.split("\n")
+    )
+    keyboard = InlineKeyboardMarkup([
+        [button for button in row if button.callback_data != query.data]
+        for row in query.message.reply_markup.inline_keyboard
+    ])
+    await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
 def _render_answer(user: User, card: ReviewCard) -> str:

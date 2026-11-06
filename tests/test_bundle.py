@@ -94,7 +94,7 @@ async def sessionmaker(engine, monkeypatch):
 
 
 def make_context(source=None, args=()) -> SimpleNamespace:
-    return SimpleNamespace(user_data={}, bot_data={bundle.SOURCE_KEY: source}, args=list(args))
+    return SimpleNamespace(user_data={}, bot_data={bundle.SOURCE_KEY: source}, args=list(args), bot=AsyncMock())
 
 
 def make_message() -> MagicMock:
@@ -131,10 +131,10 @@ async def tap(context, action: str, bundle_id: str, arg: int | None = None) -> M
     return message
 
 
-def checklist(message: MagicMock) -> list[str]:
-    """Button labels after a tap that only changed the keyboard."""
-    keyboard = message.edit_reply_markup.await_args.kwargs["reply_markup"]
-    return [button.text for row in keyboard.inline_keyboard for button in row]
+def edited(message: MagicMock) -> tuple[str, list[str]]:
+    """(text, button labels) of the message after a tap that changed the ticks."""
+    call = message.edit_text.await_args
+    return call.args[0], [button.text for row in call.kwargs["reply_markup"].inline_keyboard for button in row]
 
 
 def buttons(message: MagicMock) -> list[str]:
@@ -156,10 +156,10 @@ async def test_preview_then_add_new_words(sessionmaker):
 
     assert source.calls == [("top 50 slang words", 50, "en", "ru")]
     preview = status.edit_text.await_args.args[0]
-    assert "1. <b>lit</b> — офигенный" in preview
-    assert "3. <b>chill</b> — отдыхать ✓" in preview  # already in the list
-    assert "Untick the words you don't want" in preview
-    assert buttons(status) == ["✅ 1. lit", "✅ 2. bro", "✅ All", "⬜ None", "➕ Add 2", "✖️ Cancel"]
+    assert "✅ 1. <b>lit</b> — офигенный" in preview
+    assert "✓ 3. <b>chill</b> — отдыхать" in preview  # already in the list
+    assert "Tap a word's number to untick it" in preview
+    assert buttons(status) == ["1", "2", "✅ All", "⬜ None", "➕ Add 2", "✖️ Cancel"]
 
     [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
     message = await tap(context, bundle.ADD, bundle_id)
@@ -174,12 +174,17 @@ async def test_untick_words_to_leave_them_out(sessionmaker):
     [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
 
     message = await tap(context, bundle.TOGGLE, bundle_id, 0)
-    assert checklist(message)[:2] == ["⬜ 1. lit", "✅ 2. bro"]
-    assert "➕ Add 1" in checklist(message)
+    text, labels = edited(message)
+    assert "⬜ 1. <b>lit</b>" in text
+    assert "✅ 2. <b>bro</b>" in text
+    assert "➕ Add 1" in labels
 
     message = await tap(context, bundle.ADD, bundle_id)
     assert await lemmas(sessionmaker) == ["bro", "chill"]
-    assert "Added 1 word · 2 in your list" in message.edit_text.await_args.args[0]
+    result = message.edit_text.await_args.args[0]
+    assert "⬜ 1. <b>lit</b>" in result  # the ticks show what went in
+    assert "Added 1 word · 2 in your list" in result
+    assert "Tap a word's number" not in result
 
 
 async def test_none_then_add_asks_for_a_word(sessionmaker):
@@ -188,7 +193,7 @@ async def test_none_then_add_asks_for_a_word(sessionmaker):
     [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
 
     message = await tap(context, bundle.NONE, bundle_id)
-    assert checklist(message)[:2] == ["⬜ 1. lit", "⬜ 2. bro"]
+    assert "✅" not in edited(message)[0].split("\n\n")[1]
 
     message = await tap(context, bundle.ADD, bundle_id)
     assert message.edit_text.await_count == 0
@@ -196,7 +201,7 @@ async def test_none_then_add_asks_for_a_word(sessionmaker):
     assert bundle_id in context.user_data[bundle.BUNDLES_KEY]  # still there to pick from
 
     message = await tap(context, bundle.ALL, bundle_id)
-    assert "➕ Add 2" in checklist(message)
+    assert "➕ Add 2" in edited(message)[1]
 
 
 async def test_cancel_adds_nothing(sessionmaker):
@@ -228,13 +233,19 @@ async def test_long_list_is_split_into_messages(sessionmaker):
     last = status.chat.send_message.await_args
     assert len(last.args[0]) <= 4096
     labels = [button.text for row in last.kwargs["reply_markup"].inline_keyboard for button in row]
-    assert labels[0] == "✅ 1. word0"
-    assert "1 / 5" in labels  # 20 words a page
+    assert labels[:3] == ["1", "2", "3"]
+    assert "1 / 3" in labels  # 40 number keys a page
     [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
 
-    message = await tap(context, bundle.PAGE, bundle_id, 4)
-    assert checklist(message)[0] == "✅ 81. word80"
-    assert "➕ Add 100" in checklist(message)
+    message = await tap(context, bundle.PAGE, bundle_id, 2)
+    keyboard = message.edit_reply_markup.await_args.kwargs["reply_markup"]  # only the keys changed
+    assert keyboard.inline_keyboard[0][0].text == "81"
+
+    # Unticking word 1 redraws the first part, which is another message
+    await tap(context, bundle.TOGGLE, bundle_id, 0)
+    first_part = context.bot.edit_message_text.await_args.args[0]
+    assert first_part.startswith("📦 <b>Длинный</b>")
+    assert "⬜ 1. <b>word0</b>" in first_part
 
 
 async def test_usage_without_topic(sessionmaker):

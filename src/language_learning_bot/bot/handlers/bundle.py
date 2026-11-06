@@ -1,7 +1,7 @@
 """/bundle <topic>: add a list of words for a topic in one go, after a preview.
 
-The preview is a checklist (shared with /suggest): every new word starts ticked, the learner
-unticks the ones they don't want and adds the rest.
+The preview is a checklist (shared with /suggest): ✅/⬜ before every new word, all ticked at
+first, and number keys to untick the ones the learner doesn't want before adding the rest.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from html import escape
 
 from sqlalchemy.exc import IntegrityError
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
@@ -46,16 +46,29 @@ NOOP = "noop"     # the page counter
 # Telegram allows 4096 characters per message; longer lists are split
 MESSAGE_LIMIT = 3800
 MAX_PENDING = 5
-# Word buttons per keyboard page, two to a row: Telegram allows 100 buttons per keyboard
-PAGE_SIZE = 20
+# Number keys per keyboard page, 8 to a row: Telegram allows 100 buttons per keyboard
+PAGE_SIZE = 40
+KEYS_PER_ROW = 8
+
+
+@dataclass
+class Row:
+    """One word of the preview."""
+    headword: str
+    translation: str
+    index: int | None  # among the new cards; None if already saved
 
 
 @dataclass
 class PendingBundle:
+    title: str
+    rows: list[Row]
     cards: list[CardData]  # the words not saved yet
-    numbers: list[int]     # each card's number in the preview text
     selected: set[int] = field(default_factory=set)
     page: int = 0
+    # The preview's messages, the last one with the keyboard, and the text each shows now
+    messages: list[tuple[int, int]] = field(default_factory=list)  # (chat id, message id)
+    shown: list[str] = field(default_factory=list)
 
 
 async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -119,8 +132,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     if action in {TOGGLE, PAGE, ALL, NONE, NOOP}:
         await query.answer()
-        if action == NOOP:
-            return
         if action == TOGGLE and arg is not None and 0 <= arg < len(pending.cards):
             pending.selected ^= {arg}
         elif action == PAGE and arg is not None:
@@ -129,7 +140,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             pending.selected = set(range(len(pending.cards)))
         elif action == NONE:
             pending.selected = set()
-        await query.edit_message_reply_markup(reply_markup=_checklist(bundle_id, pending))
+        else:
+            return
+        await _update_preview(query, context, bundle_id, pending)
         return
 
     if action == ADD and not pending.selected:
@@ -138,12 +151,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     await query.answer()
     all_pending.pop(bundle_id)
+    # The ticks stay, so it's clear which words went in
+    text = pending.shown[-1].removesuffix(f"\n\n<i>{t('bundle.untick')}</i>")
 
     if action == CANCEL:
-        await query.edit_message_text(
-            f"{query.message.text_html}\n\n<i>{t('bundle.not_added')}</i>",
-            parse_mode=ParseMode.HTML,
-        )
+        await query.edit_message_text(f"{text}\n\n<i>{t('bundle.not_added')}</i>", parse_mode=ParseMode.HTML)
         return
 
     user = await _load_user(query.from_user.id)
@@ -151,7 +163,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     added, total = await _add_all(user, chosen)
     result = t("bundle.added_one", total=total) if added == 1 else t("bundle.added_many", count=added, total=total)
     await query.edit_message_text(
-        f"{query.message.text_html}\n\n<i>{result}</i>\n"
+        f"{text}\n\n<i>{result}</i>\n"
         f"<i>{t('bundle.daily_limit', per_day=settings.new_cards_per_day)}</i>",
         parse_mode=ParseMode.HTML,
     )
@@ -164,66 +176,98 @@ async def show_preview(
     bundle: Bundle,
     new_cards: list[CardData],
 ) -> None:
+    """A checklist of the bundle's words: new ones ticked, with number keys to untick them."""
+
     new_keys = {(card.lemma, card.part_of_speech) for card in new_cards}
-    numbers = []
+    # Saved new cards in preview order; the dictionary may give the same word twice
+    cards = [card for card in bundle.cards if (card.lemma, card.part_of_speech) in new_keys]
+    rows = []
+    new_count = 0
+    for card in bundle.cards:
+        index = None
+        if (card.lemma, card.part_of_speech) in new_keys:
+            index, new_count = new_count, new_count + 1
+        rows.append(Row(language.headword(card), card.translation, index))
+    pending = PendingBundle(bundle.title, rows, cards, selected=set(range(len(cards))))
 
-    lines = [f"📦 <b>{escape(bundle.title)}</b> · {t('bundle.word_count', count=len(bundle.cards))}", ""]
-    for number, card in enumerate(bundle.cards, start=1):
-        is_new = (card.lemma, card.part_of_speech) in new_keys
-        if is_new:
-            numbers.append(number)
-        saved = "" if is_new else " ✓"
-        lines.append(f"{number}. <b>{escape(language.headword(card))}</b> — {escape(card.translation)}{saved}")
-    if len(new_cards) < len(bundle.cards):
-        lines += ["", f"<i>{t('bundle.already_saved')}</i>"]
-
+    chunks = _split(_preview_lines(pending))
     keyboard = None
-    if new_cards:
-        lines += ["", f"<i>{t('bundle.untick')}</i>"]
+    if cards:
         bundle_id = uuid.uuid4().hex[:8]
         all_pending = context.user_data.setdefault(BUNDLES_KEY, {})
-        # Saved new cards in preview order; the dictionary may give the same word twice
-        cards = [card for card in bundle.cards if (card.lemma, card.part_of_speech) in new_keys]
-        pending = PendingBundle(cards, numbers, selected=set(range(len(cards))))
         all_pending[bundle_id] = pending
         while len(all_pending) > MAX_PENDING:
             all_pending.pop(next(iter(all_pending)))
-        keyboard = _checklist(bundle_id, pending)
-
-    chunks = _split(lines)
-    for chunk in chunks[:-1]:
-        await status.reply_text(chunk, parse_mode=ParseMode.HTML)
-
-    if not new_cards:
+        keyboard = _keyboard(bundle_id, pending)
+    else:
         chunks[-1] += f"\n\n<i>{t('bundle.have_all')}</i>"
+
+    for chunk in chunks[:-1]:
+        sent = await status.reply_text(chunk, parse_mode=ParseMode.HTML)
+        pending.messages.append((sent.chat_id, sent.message_id))
 
     if len(chunks) == 1:
         await status.edit_text(chunks[0], parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        last = status
     else:
         await status.delete()
-        await status.chat.send_message(chunks[-1], parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        last = await status.chat.send_message(chunks[-1], parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    pending.messages.append((last.chat_id, last.message_id))
+    pending.shown = chunks
 
 
-def _checklist(bundle_id: str, pending: PendingBundle) -> InlineKeyboardMarkup:
-    """A ✅/⬜ button per word on the current page, then paging, all/none, and Add/Cancel."""
+def _preview_lines(pending: PendingBundle) -> list[str]:
+    lines = [f"📦 <b>{escape(pending.title)}</b> · {t('bundle.word_count', count=len(pending.rows))}", ""]
+    for number, row in enumerate(pending.rows, start=1):
+        word = f"{number}. <b>{escape(row.headword)}</b> — {escape(row.translation)}"
+        if row.index is None:
+            lines.append(f"✓ {word}")
+        else:
+            lines.append(f"{'✅' if row.index in pending.selected else '⬜'} {word}")
+
+    if len(pending.cards) < len(pending.rows):
+        lines += ["", f"<i>{t('bundle.already_saved')}</i>"]
+    if pending.cards:
+        lines += ["", f"<i>{t('bundle.untick')}</i>"]
+    return lines
+
+
+async def _update_preview(
+    query: CallbackQuery,
+    context: ContextTypes.DEFAULT_TYPE,
+    bundle_id: str,
+    pending: PendingBundle,
+) -> None:
+    """Redraw the ticks in whichever parts of the preview changed, and the keyboard."""
+
+    # ✅ and ⬜ are the same length, so the parts split where they did before
+    chunks = _split(_preview_lines(pending))
+    for (chat_id, message_id), old, new in zip(pending.messages[:-1], pending.shown, chunks):
+        if new != old:
+            await context.bot.edit_message_text(new, chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML)
+
+    keyboard = _keyboard(bundle_id, pending)
+    if chunks[-1] != pending.shown[-1]:
+        await query.edit_message_text(chunks[-1], parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    else:
+        await query.edit_message_reply_markup(reply_markup=keyboard)
+    pending.shown = chunks
+
+
+def _keyboard(bundle_id: str, pending: PendingBundle) -> InlineKeyboardMarkup:
+    """Number keys that tick and untick words, then paging, all/none, and Add/Cancel."""
 
     def button(text: str, action: str, arg: int | None = None) -> InlineKeyboardButton:
         data = f"{BUNDLE_PREFIX}{action}:{bundle_id}" + ("" if arg is None else f":{arg}")
         return InlineKeyboardButton(text, callback_data=data)
 
-    pages = (len(pending.cards) + PAGE_SIZE - 1) // PAGE_SIZE
+    new_rows = [(number, row) for number, row in enumerate(pending.rows, start=1) if row.index is not None]
+    pages = (len(new_rows) + PAGE_SIZE - 1) // PAGE_SIZE
     page = min(max(pending.page, 0), pages - 1)
-    start = page * PAGE_SIZE
-    shown = range(start, min(start + PAGE_SIZE, len(pending.cards)))
+    shown = new_rows[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
-    word_buttons = [
-        button(
-            f"{'✅' if index in pending.selected else '⬜'} {pending.numbers[index]}. {pending.cards[index].lemma}",
-            TOGGLE, index,
-        )
-        for index in shown
-    ]
-    rows = [word_buttons[i:i + 2] for i in range(0, len(word_buttons), 2)]
+    keys = [button(str(number), TOGGLE, row.index) for number, row in shown]
+    rows = [keys[i:i + KEYS_PER_ROW] for i in range(0, len(keys), KEYS_PER_ROW)]
 
     if pages > 1:
         rows.append([

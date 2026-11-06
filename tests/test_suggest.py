@@ -150,7 +150,8 @@ async def test_offers_words_not_in_the_list_with_add_button(sessionmaker, levels
     assert "γράφω" in preview.args[0]
     assert "τρώω" not in preview.args[0]  # already saved
     keyboard = preview.kwargs["reply_markup"]
-    assert keyboard.inline_keyboard[0][0].text == "✅ 1. γράφω"
+    assert keyboard.inline_keyboard[0][0].text == "1"
+    assert "✅ 1. <b>γράφω</b>" in preview.args[0]
     assert keyboard.inline_keyboard[-1][0].text == "➕ Add 1"
 
 

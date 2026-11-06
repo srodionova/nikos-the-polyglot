@@ -113,7 +113,7 @@
   "bundle.already_saved": "✓ already in your list",
   "bundle.have_all": "You have all of these already.",
   "bundle.not_added": "✖️ Not added",
-  "bundle.untick": "Untick the words you don't want, then tap ➕ Add.",
+  "bundle.untick": "Tap a word's number to untick it (or tick it again), then ➕ Add.",
   "bundle.pick_some": "Tick at least one word to add.",
   "bundle.added_one": "✅ Added 1 word · {total} in your list.",
   "bundle.added_many": "✅ Added {count} words · {total} in your list.",

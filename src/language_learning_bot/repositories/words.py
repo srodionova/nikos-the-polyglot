@@ -76,7 +76,10 @@ class WordRepository:
         examples: list[dict[str, str]] | None = None,
         notes: str | None = None,
     ) -> Word:
-        """Save a word with one review card per direction, both due now."""
+        """Save a word with one review card per direction, all due now.
+
+        Every word gets a forms card; the queue leaves it out while the word has no forms to ask.
+        """
 
         word = Word(
             user_id=user_id,

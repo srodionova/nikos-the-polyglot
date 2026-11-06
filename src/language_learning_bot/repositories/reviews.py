@@ -5,7 +5,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, selectinload
 
-from language_learning_bot.models.review import Confidence, QuizMode, ReviewCard, ReviewLog
+from language_learning_bot.models.review import Confidence, Direction, QuizMode, ReviewCard, ReviewLog
 from language_learning_bot.models.word import Word
 
 
@@ -56,8 +56,9 @@ class ReviewRepository:
         user_id: int,
         language: str,
         since: datetime,
+        forms: bool = False,
     ) -> int:
-        """Cards whose very first review happened at or after `since`."""
+        """Word cards (or with `forms`, forms cards) whose very first review happened at or after `since`."""
 
         first_reviews = (
             select(func.min(ReviewLog.reviewed_at).label("first_review"))
@@ -66,6 +67,7 @@ class ReviewRepository:
             .where(
                 Word.user_id == user_id,
                 Word.language == language,
+                (ReviewCard.direction == Direction.FORMS) if forms else (ReviewCard.direction != Direction.FORMS),
             )
             .group_by(ReviewLog.review_card_id)
             .subquery()
@@ -128,7 +130,8 @@ class ReviewRepository:
             select(Word, fail_days)
             .join(ReviewCard, ReviewCard.word_id == Word.id)
             .join(ReviewLog, ReviewLog.review_card_id == ReviewCard.id)
-            .where(ReviewLog.rating == fsrs.Rating.Again.value)
+            # Forgetting a past tense isn't forgetting the word: leech help is about the meaning
+            .where(ReviewLog.rating == fsrs.Rating.Again.value, ReviewCard.direction != Direction.FORMS)
             .group_by(Word.id)
             .having(fail_days >= Word.leech_fail_days + min_fail_days)
             .order_by(Word.id.desc())

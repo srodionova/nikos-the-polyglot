@@ -20,6 +20,8 @@ class Settings:
     # (the 1-10 minute steps after "Again") may be shown so a session doesn't stall
     new_cards_per_day: int = int(os.getenv("NEW_CARDS_PER_DAY", "20"))
     learn_ahead_minutes: int = int(os.getenv("LEARN_AHEAD_MINUTES", "20"))
+    # Forms cards (past, plural…) of words already known, on top of new words
+    new_forms_per_day: int = int(os.getenv("NEW_FORMS_PER_DAY", "10"))
     # Answers in one /review session; if more words are due, the bot offers another batch
     review_session_size: int = int(os.getenv("REVIEW_SESSION_SIZE", "50"))
 

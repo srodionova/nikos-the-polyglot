@@ -211,6 +211,38 @@ async def test_turning_down_a_memory_hook(sessionmaker, context):
     assert len(await logs(sessionmaker)) == 1
 
 
+async def test_forms_card_of_a_known_word(sessionmaker, context):
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        await WordRepository(session).create(
+            user_id=user.id, language="el", native_language="en", lemma="γράφω",
+            part_of_speech=PartOfSpeech.VERB, translation="to write",
+            forms={"present": "γράφω", "aorist": "έγραψα", "future": "θα γράψω"},
+        )
+    await make_known(sessionmaker, "γράφω", Direction.RECALL, stability=10.0)
+    async with sessionmaker() as session:
+        for card in (await session.execute(select(ReviewCard))).scalars():
+            if card.direction == Direction.RECALL:
+                card.due = utcnow() + timedelta(days=10)  # the meaning is fine; only forms are left
+            if card.direction == Direction.FORMS:  # make_known started it too: make it new again
+                card.state, card.step, card.stability, card.difficulty = fsrs.State.Learning.value, 0, None, None
+                card.last_review, card.due = None, utcnow()
+        await session.commit()
+
+    front = await start_review(context)
+    assert "🧩 Forms" in front
+    assert "<b>γράφω</b> · to write" in front
+    assert challenge(context).mode == QuizMode.FORM
+    expected = challenge(context).expected
+    assert expected in {"έγραψα", "θα γράψω"}
+
+    reply, consumed = await type_answer(context, expected)
+    assert consumed
+    assert "✅ Correct" in reply
+    [log] = await logs(sessionmaker)
+    assert log.mode == QuizMode.FORM
+
+
 async def test_last_learning_card_comes_back_early_with_note(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)

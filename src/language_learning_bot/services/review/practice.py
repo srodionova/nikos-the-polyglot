@@ -5,7 +5,7 @@ from enum import StrEnum
 
 from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import LanguageProfile
-from language_learning_bot.models.review import Direction, QuizMode, ReviewCard
+from language_learning_bot.models.review import WORD_DIRECTIONS, Direction, QuizMode, ReviewCard
 from language_learning_bot.models.word import Word
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review.modes import MULTIPLE_CHOICE_OPTIONS, gap_example
@@ -56,7 +56,7 @@ def plan_round(
 
         quiz_mode = rng.choice(modes)
         direction = (
-            rng.choice(list(Direction)) if quiz_mode == QuizMode.MULTIPLE_CHOICE else Direction.RECALL
+            rng.choice(WORD_DIRECTIONS) if quiz_mode == QuizMode.MULTIPLE_CHOICE else Direction.RECALL
         )
         card = next(card for card in word.review_cards if card.direction == direction)
         items.append((card, quiz_mode))

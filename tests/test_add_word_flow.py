@@ -171,7 +171,7 @@ async def test_preview_then_save(sessionmaker, context):
         word = await WordRepository(session).find(user.id, "el", "γράφω", PartOfSpeech.VERB)
         assert word.forms["aorist"] == "έγραψα"
         assert word.native_language == "en"
-        assert len(word.review_cards) == 2
+        assert len(word.review_cards) == 3
 
 
 async def test_existing_word_is_shown_without_save(sessionmaker, context):

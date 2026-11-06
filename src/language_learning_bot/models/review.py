@@ -25,6 +25,11 @@ def _str_enum(enum_cls: type[StrEnum]) -> Enum:
 class Direction(StrEnum):
     RECOGNITION = "recognition"  # target language -> native (see γράφω, recall "to write")
     RECALL = "recall"            # native -> target language (see "to write", recall γράφω)
+    FORMS = "forms"              # see γράφω, type a form: past έγραψα, future θα γράψω (words with forms only)
+
+
+# The two cards that ask for the word's meaning; FORMS asks for its grammar
+WORD_DIRECTIONS = (Direction.RECOGNITION, Direction.RECALL)
 
 
 class QuizMode(StrEnum):
@@ -32,7 +37,7 @@ class QuizMode(StrEnum):
     MULTIPLE_CHOICE = "multiple_choice"
     FILL_GAP = "fill_gap"
     TYPING = "typing"
-    FORM = "form"  # practice only: type a grammar form of the word
+    FORM = "form"  # type a grammar form of the word: forms cards, and practice
     DICTATION = "dictation"  # practice only: type the word you hear
 
 
@@ -45,7 +50,7 @@ class Confidence(IntEnum):
 
 
 class ReviewCard(Base):
-    """Spaced-repetition state of one word in one direction.
+    """Spaced-repetition state of one word in one direction (or of its forms).
 
     Columns mirror fsrs.Card so it can be converted both ways.
     """

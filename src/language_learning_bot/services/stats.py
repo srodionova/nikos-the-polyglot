@@ -7,7 +7,7 @@ from enum import StrEnum
 
 import fsrs
 
-from language_learning_bot.models.review import ReviewCard
+from language_learning_bot.models.review import WORD_DIRECTIONS, ReviewCard
 from language_learning_bot.services.review.queue import Queue, day_start
 
 # Stability (days) from which a card counts as well known
@@ -26,7 +26,11 @@ class Stage(StrEnum):
 
 
 def word_stage(cards: list[ReviewCard]) -> Stage:
-    """Stage of a word from its review cards (one per direction): as known as its weakest card."""
+    """Stage of a word from its review cards (one per direction): as known as its weakest card.
+
+    Only the meaning counts: the forms card is extra practice, and many words have no forms.
+    """
+    cards = [card for card in cards if card.direction in WORD_DIRECTIONS]
     if all(card.last_review is None for card in cards):
         return Stage.NEW
 

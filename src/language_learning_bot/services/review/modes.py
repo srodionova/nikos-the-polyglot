@@ -17,7 +17,11 @@ def choose_mode(card: ReviewCard, *, can_multiple_choice: bool, can_fill_gap: bo
     New and learning cards: flashcard (the learner needs to see the answer first).
     Recognition (target -> native): multiple choice, as free-typed translations can't be graded.
     Recall (native -> target): multiple choice -> fill the gap -> typing as stability grows.
+    Forms: always a typed form.
     """
+    if card.direction == Direction.FORMS:
+        return QuizMode.FORM
+
     is_learning = card.last_review is None or card.state != fsrs.State.Review.value
     if is_learning:
         return QuizMode.FLASHCARD

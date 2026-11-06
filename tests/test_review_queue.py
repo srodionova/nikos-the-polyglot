@@ -165,3 +165,82 @@ def test_days_follow_the_learners_time_zone():
     athens_queue = build_queue(cards, now, 20, LEARN_AHEAD, tz=athens)
     assert athens_queue.cards == []
     assert athens_queue.next_available == datetime(2026, 10, 19, tzinfo=athens)
+
+
+# --- forms cards --------------------------------------------------------------------------
+
+def with_forms(word: Word) -> ReviewCard:
+    """Give `word` a forms card, due since it was added."""
+    card = ReviewCard(
+        id=next(_ids), word_id=word.id, direction=Direction.FORMS,
+        state=fsrs.State.Learning.value, step=0, due=word.created_at, last_review=None,
+    )
+    word.review_cards.append(card)
+    card.word = word
+    return card
+
+
+def known(word: Word) -> None:
+    """Both meaning cards in regular review, last seen days ago, not due."""
+    for card in (recognition(word), recall(word)):
+        reviewed(card, at=NOW - timedelta(days=3), due=NOW + timedelta(days=10))
+
+
+def forms_queue(*words: Word, forms_allowance: int = 10, has_forms=lambda card: True, now: datetime = NOW):
+    cards = [card for word in words for card in word.review_cards]
+    return build_queue(
+        cards, now, 20, LEARN_AHEAD, new_forms_allowance=forms_allowance, has_forms=has_forms,
+    )
+
+
+def test_forms_card_waits_until_the_word_is_known():
+    word = make_word("γράφω")
+    forms = with_forms(word)
+
+    assert forms_queue(word).cards == [recognition(word)]
+
+    reviewed(recognition(word), at=NOW - timedelta(days=3), due=NOW + timedelta(days=10))
+    reviewed(recall(word), at=NOW - timedelta(days=3), due=NOW + timedelta(days=10), state=fsrs.State.Learning)
+    assert forms_queue(word).cards == []
+
+    known(word)
+    assert forms_queue(word).cards == [forms]
+
+
+def test_forms_card_only_for_words_with_forms():
+    word = make_word("εδώ")
+    with_forms(word)
+    known(word)
+
+    queue = forms_queue(word, has_forms=lambda card: False)
+
+    assert queue.cards == []
+    assert queue.next_available == NOW + timedelta(days=10)  # only the meaning cards come back
+
+
+def test_new_forms_have_their_own_daily_limit_after_new_words():
+    old = [make_word(f"παλιό{n}", added=NOW - timedelta(days=5)) for n in range(3)]
+    forms = [with_forms(word) for word in old]
+    for word in old:
+        known(word)
+    fresh = make_word("καινούργιο")
+
+    queue = forms_queue(*old, fresh, forms_allowance=2)
+
+    assert queue.cards == [recognition(fresh), *forms[:2]]
+
+    queue = forms_queue(*old, fresh, forms_allowance=0)
+    assert queue.cards == [recognition(fresh)]
+
+
+def test_forms_and_meaning_not_on_the_same_day():
+    word = make_word("γράφω")
+    forms = with_forms(word)
+    known(word)
+    reviewed(recall(word), at=NOW - timedelta(hours=1), due=NOW + timedelta(days=10))
+
+    assert forms_queue(word).cards == []
+
+    reviewed(forms, at=NOW - timedelta(hours=1), due=NOW + timedelta(days=4))
+    reviewed(recall(word), at=NOW - timedelta(days=3), due=NOW - timedelta(hours=2))
+    assert forms_queue(word).cards == []  # recall is due, but the forms question showed the word today

@@ -179,7 +179,7 @@ async def test_delete_with_confirmation(sessionmaker, context):
     assert "(1)" in call.args[0]
     async with sessionmaker() as session:
         assert await session.get(Word, word_id) is None
-        assert len((await session.execute(select(ReviewCard))).scalars().all()) == 2
+        assert len((await session.execute(select(ReviewCard))).scalars().all()) == 3  # the other word's cards
 
 
 async def test_review_survives_word_deleted_mid_card(sessionmaker, context):

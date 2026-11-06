@@ -278,11 +278,17 @@ def _word_screen(user: User, word: Word, notice: str | None = None) -> tuple[str
     lines.append(language.render(CardData.from_word(word)))
     lines.append("")
 
-    for card in sorted(word.review_cards, key=lambda c: c.direction != Direction.RECOGNITION):
+    has_forms = bool(language.form_questions(CardData.from_word(word)))
+    order = list(Direction)
+    for card in sorted(word.review_cards, key=lambda c: order.index(c.direction)):
         if card.direction == Direction.RECOGNITION:
             label = f"{language.flag} → {native.flag}"
-        else:
+        elif card.direction == Direction.RECALL:
             label = f"{native.flag} → {language.flag}"
+        elif has_forms:
+            label = t("practice.forms")
+        else:
+            continue
 
         if card.last_review is None:
             status = t("words.not_started")

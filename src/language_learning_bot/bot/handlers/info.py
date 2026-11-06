@@ -27,6 +27,7 @@ def info_text(language: LanguageProfile, ask_ai: bool, ui: str = DEFAULT_LANGUAG
         gap_days=FILL_GAP_FROM_DAYS,
         typing_days=TYPING_FROM_DAYS,
         new_per_day=settings.new_cards_per_day,
+        forms_per_day=settings.new_forms_per_day,
         session_size=settings.review_session_size,
     )
     if ask_ai:

@@ -512,12 +512,12 @@ def _question(
         mode = choose_mode(card, can_multiple_choice=can_multiple_choice, can_fill_gap=example is not None)
     elif forced_mode == QuizMode.FILL_GAP and example is None:
         mode = QuizMode.TYPING  # example removed since the round was planned
-    elif forced_mode == QuizMode.FORM and not language.form_questions(data):
-        mode = QuizMode.TYPING  # forms removed since the round was planned
     elif forced_mode == QuizMode.MULTIPLE_CHOICE and not can_multiple_choice:
         mode = QuizMode.TYPING if recall else QuizMode.FLASHCARD
     else:
         mode = forced_mode
+    if mode == QuizMode.FORM and not language.form_questions(data):
+        mode = QuizMode.TYPING  # forms removed since the round was planned, or since the queue was built
     challenge = Challenge(card_id=card.id, mode=mode, shown_at=now)
 
     match mode:
@@ -680,6 +680,8 @@ def _render_answer(user: User, card: ReviewCard) -> str:
 def _direction_label(user: User, card: ReviewCard) -> str:
     study = STUDY_LANGUAGES[user.study_language].flag
     native = NATIVE_LANGUAGES[user.native_language].flag
+    if card.direction == Direction.FORMS:
+        return f"{study} {t('practice.forms')}"
     if card.direction == Direction.RECALL:
         return f"{native} → {study}"
     return f"{study} → {native}"

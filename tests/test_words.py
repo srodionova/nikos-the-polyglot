@@ -27,7 +27,7 @@ async def test_create_word_adds_card_per_direction(session, user):
     word = await _add_grafo(session, user)
 
     directions = {card.direction for card in word.review_cards}
-    assert directions == {Direction.RECOGNITION, Direction.RECALL}
+    assert directions == {Direction.RECOGNITION, Direction.RECALL, Direction.FORMS}
 
     for card in word.review_cards:
         assert card.due <= utcnow()

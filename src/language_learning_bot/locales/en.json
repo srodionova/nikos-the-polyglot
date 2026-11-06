@@ -26,7 +26,8 @@
     "Words come back just before you'd forget them (spaced repetition), in both directions: {language} → translation and translation → {language}.",
     "New words start as flashcards, then multiple choice. As you remember a word longer, it gets harder: fill it into a sentence (once it sticks for ~{gap_days} days), then type it from memory (~{typing_days} days).",
     "On a flashcard, say how sure you are to see the answer: 😎 Sure, 🤔 Maybe or 🤷 No idea.",
-    "Up to {new_per_day} new words a day; each word's two directions are never asked on the same day.",
+    "🧩 Once you know a word both ways, its forms (past, future, plural, article…) join your reviews too, typed from memory.",
+    "Each day: up to {new_per_day} new cards (a new word, or the other direction of one from yesterday) and up to {forms_per_day} new forms cards. A word's cards are never asked on the same day.",
     "A session stops after {session_size} words; if more are waiting, tap ▶️ Next for another batch."
   ],
   "info.reviewing_ai": [

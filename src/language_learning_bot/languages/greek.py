@@ -66,10 +66,6 @@ class GreekCardResponse(BaseModel):
     noun_forms: NounForms | None = Field(description="Only for nouns, otherwise null")
     adjective_forms: AdjectiveForms | None = Field(description="Only for adjectives, otherwise null")
     examples: list[Example] = Field(description="2 short, natural example sentences (A2–B1 level) using the word")
-    notes: str | None = Field(
-        description="Optional usage note in the learner's language, one short sentence: the most useful fact about "
-                    "irregularity, register or a common collocation. Null if nothing important"
-    )
 
 
 _GENDERS = ("masculine", "feminine", "neuter")
@@ -156,7 +152,7 @@ Write all Greek in standard monotonic orthography with correct accents, even if 
 The learner relies on these forms to memorize grammar, so they must be correct; for irregular words use the real
 irregular forms (e.g. λέω — είπα — θα πω).
 
-Write translation, error, input_analysis, notes and example translations in {native.name}.
+Write translation, error, input_analysis and example translations in {native.name}.
 Translate verbs as infinitives in {native.name} (e.g. "to write" in English).
 
 If the input is a {native.name} word rather than Greek, make the card for its most common Greek equivalent and
@@ -183,15 +179,12 @@ exact text of the word as it appears in the sentence.
         }
         forms = forms_by_pos.get(part_of_speech)
 
-        notes = "\n".join(note for note in (response.input_analysis, response.notes) if note)
-
         return CardData(
             lemma=response.lemma,
             part_of_speech=part_of_speech,
             translation=response.translation,
             forms=forms.model_dump() if forms else {},
             examples=response.examples,
-            notes=notes or None,
         )
 
     def split_article(self, text: str) -> tuple[str | None, str]:
@@ -220,9 +213,6 @@ exact text of the word as it appears in the sentence.
             for example in card.examples:
                 lines.append(f"📝 <i>{highlight(example.text, example.word_form)}</i>")
                 lines.append(f"     {escape(example.translation)}")
-
-        if card.notes:
-            lines += ["", f"💡 {escape(card.notes)}"]
 
         return "\n".join(lines)
 

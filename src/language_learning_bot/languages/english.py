@@ -55,10 +55,6 @@ class EnglishCardResponse(BaseModel):
     noun_forms: NounForms | None = Field(description="Only for nouns, otherwise null")
     adjective_forms: AdjectiveForms | None = Field(description="Only for adjectives, otherwise null")
     examples: list[Example] = Field(description="2 short, natural example sentences (A2–B2 level) using the word")
-    notes: str | None = Field(
-        description="Optional usage note in the learner's language, one short sentence: register (slang, formal), "
-                    "a common collocation or a false friend. Null if nothing important"
-    )
 
 
 # Keys match the verb forms stored on cards (see VerbForms)
@@ -155,7 +151,7 @@ adjectives in the positive degree (good). Phrasal verbs and idioms keep their us
 The learner relies on the forms to memorize grammar, so they must be correct, especially irregular ones
 (go — went — gone, child — children, good — better — best).
 
-Write translation, error, input_analysis, notes and example translations in {native.name}.
+Write translation, error, input_analysis and example translations in {native.name}.
 Translate verbs with the {native.name} infinitive.
 
 If the input is a {native.name} word rather than English, make the card for its most common English equivalent
@@ -185,15 +181,12 @@ exact text of the word as it appears in the sentence.
         if response.ipa:
             forms["ipa"] = response.ipa
 
-        notes = "\n".join(note for note in (response.input_analysis, response.notes) if note)
-
         return CardData(
             lemma=response.lemma,
             part_of_speech=part_of_speech,
             translation=response.translation,
             forms=forms,
             examples=response.examples,
-            notes=notes or None,
         )
 
     def split_article(self, text: str) -> tuple[str | None, str]:
@@ -219,8 +212,5 @@ exact text of the word as it appears in the sentence.
                 lines.append(f"📝 <i>{highlight(example.text, example.word_form)}</i>")
                 if example.translation:
                     lines.append(f"     {escape(example.translation)}")
-
-        if card.notes:
-            lines += ["", f"💡 {escape(card.notes)}"]
 
         return "\n".join(lines)

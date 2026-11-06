@@ -186,15 +186,13 @@ def test_suggest_by_prefix(store):
     assert store.suggest("δρό") == ["δρόμος"]
 
 
-async def test_generator_adds_notes_and_raises_for_unknown(store):
+async def test_generator_finds_lemma_and_raises_for_unknown(store):
     generator = DictionaryCardGenerator({"el": store})
 
     lookup = await generator.generate("έγραψα", greek, NATIVE_LANGUAGES["en"])
-    assert lookup.cards[0].notes == "έγραψα — first-person singular simple past of γράφω"
+    assert lookup.cards[0].lemma == "γράφω"
+    assert lookup.cards[0].notes is None  # no 💡 section on new cards
     assert lookup.notice is None
-
-    lookup = await generator.generate("γράφω", greek, NATIVE_LANGUAGES["ru"])
-    assert "only has English" in lookup.cards[0].notes
 
     with pytest.raises(InvalidInput) as raised:
         await generator.generate("ξξξξ", greek, NATIVE_LANGUAGES["en"])

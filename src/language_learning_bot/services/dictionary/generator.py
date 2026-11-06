@@ -6,7 +6,7 @@ from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import InvalidInput, LanguageProfile, NativeLanguage
 from language_learning_bot.services.cards.generator import Lookup
 from language_learning_bot.services.cards.models import CardData
-from language_learning_bot.services.dictionary.store import DictionaryStore, Match
+from language_learning_bot.services.dictionary.store import DictionaryStore
 from language_learning_bot.services.dictionary.translations import TranslationIndex
 
 # Cards offered for a word typed in English
@@ -55,7 +55,7 @@ class DictionaryCardGenerator:
             suggestions = await asyncio.to_thread(store.suggest, text)
             raise InvalidInput(t("lookup.not_found", text=text), suggestions)
 
-        return Lookup([_with_notes(match, language, native) for match in matches], notice)
+        return Lookup([match.card for match in matches], notice)
 
 
     async def _lookup_translation(
@@ -80,7 +80,7 @@ class DictionaryCardGenerator:
             matches = await asyncio.to_thread(store.lookup, word)
             match = next((match for match in matches if match.is_lemma and match.form == word), None)
             if match is not None and match.card.lemma not in {card.lemma for card in cards}:
-                cards.append(_with_notes(match, language, native))
+                cards.append(match.card)
             if len(cards) == MAX_TRANSLATIONS:
                 break
 
@@ -91,20 +91,3 @@ class DictionaryCardGenerator:
         name = t(f"language.{language.code}")
         key = "lookup.found_one" if len(cards) == 1 else "lookup.found_many"
         return Lookup(cards, t(key, language=name, text=text))
-
-
-def _with_notes(match: Match, language: LanguageProfile, native: NativeLanguage) -> CardData:
-    card = match.card
-    notes = []
-
-    if not match.is_lemma:
-        what = match.description or t("lookup.a_form")
-        notes.append(t("lookup.form_note", form=match.form, what=what, lemma=card.lemma))
-
-    if native.code != language.dictionary_translation_language:
-        notes.append(t("lookup.other_language", language=t(f"language.{language.dictionary_translation_language}")))
-
-    if not notes:
-        return card
-
-    return card.model_copy(update={"notes": "\n".join(notes)})

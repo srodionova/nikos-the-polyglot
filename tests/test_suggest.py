@@ -76,7 +76,7 @@ class FakeStore:
         if text not in self.CARDS:
             return []
         lemma = self.CARDS[text]
-        card = CardData(lemma=lemma, part_of_speech=PartOfSpeech.VERB, translation=f"meaning of {lemma}", notes="x")
+        card = CardData(lemma=lemma, part_of_speech=PartOfSpeech.VERB, translation=f"meaning of {lemma}")
         return [Match(card, text, None, text == lemma)]
 
 
@@ -151,8 +151,6 @@ async def test_offers_words_not_in_the_list_with_add_button(sessionmaker, levels
     assert "τρώω" not in preview.args[0]  # already saved
     keyboard = preview.kwargs["reply_markup"]
     assert keyboard.inline_keyboard[0][0].text == "➕ Add 1 new"
-    [pending] = context.user_data[bundle.BUNDLES_KEY].values()
-    assert pending[0].notes is None
 
 
 async def test_level_finished(sessionmaker, levels):

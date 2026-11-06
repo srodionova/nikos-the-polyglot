@@ -123,7 +123,6 @@ async def test_typo_finds_word(store):
     generator = DictionaryCardGenerator({"en": store})
     lookup = await generator.generate("beautifull", english, RUSSIAN)
     assert lookup.cards[0].lemma == "beautiful"
-    assert lookup.cards[0].notes is None  # translations are Russian already
 
 
 def test_render_and_answer():
@@ -131,7 +130,7 @@ def test_render_and_answer():
         is_valid=True, error=None, suggestions=[], input_analysis=None,
         lemma="go", part_of_speech="verb", ipa="/ɡəʊ/", translation="идти",
         verb_forms={"past": "went", "past_participle": "gone"}, noun_forms=None, adjective_forms=None,
-        examples=[{"text": "Let's go!", "translation": "Пошли!", "word_form": "go"}], notes=None,
+        examples=[{"text": "Let's go!", "translation": "Пошли!", "word_form": "go"}],
     ))
 
     assert card.forms == {"past": "went", "past_participle": "gone", "ipa": "/ɡəʊ/"}
@@ -139,9 +138,8 @@ def test_render_and_answer():
     assert html.startswith("<b>go</b> /ɡəʊ/ · <i>verb</i>\nидти")
     assert "went <i>(past)</i> · gone <i>(past participle)</i>" in html
 
-    answer = english.render_answer(card.model_copy(update={"notes": "went — past of go"}), recall=True, native=RUSSIAN)
+    answer = english.render_answer(card, recall=True, native=RUSSIAN)
     assert "👉 🇬🇧 <b>go</b> /ɡəʊ/" in answer
-    assert "past of go" not in answer  # notes are for the dictionary view
 
 
 def test_typed_answer_may_start_with_to_or_an_article():
@@ -165,7 +163,7 @@ def test_edit_verb_forms():
         is_valid=True, error=None, suggestions=[], input_analysis=None,
         lemma="dream", part_of_speech="verb", ipa=None, translation="мечтать",
         verb_forms={"past": "dreamed", "past_participle": "dreamed"}, noun_forms=None, adjective_forms=None,
-        examples=[], notes=None,
+        examples=[],
     ))
 
     assert [field.label for field in english.editable_fields(card)] == ["Translation", "Past", "Past participle"]

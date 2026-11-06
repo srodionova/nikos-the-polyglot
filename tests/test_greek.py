@@ -19,7 +19,6 @@ BASE = dict(
     verb_forms=None,
     noun_forms=None,
     adjective_forms=None,
-    notes=None,
 )
 
 
@@ -74,7 +73,7 @@ def test_verb_card():
 
     assert card.part_of_speech is PartOfSpeech.VERB
     assert card.forms == {"present": "γράφω", "aorist": "έγραψα", "future": "θα γράψω"}
-    assert card.notes == "έγραψα — aorist of γράφω"
+    assert card.notes is None  # the input analysis is only for the AI
 
     html = greek.render(card)
     assert html.startswith("<b>γράφω</b> · <i>verb</i>")
@@ -118,7 +117,7 @@ def test_invalid_input_raises_with_suggestions():
 
 
 def test_render_escapes_html():
-    card = greek.to_card(VERB.model_copy(update={"translation": "<script>", "notes": "a & b"}))
+    card = greek.to_card(VERB.model_copy(update={"translation": "<script> a & b"}))
     html = greek.render(card)
 
     assert "&lt;script&gt;" in html

@@ -94,7 +94,7 @@ def _cards(words: list[LevelWord], store: DictionaryStore) -> list[CardData]:
     for word in words:
         card = dictionary_card(store, word.lemma, word.part_of_speech)
         if card is not None:
-            cards.append(card.model_copy(update={"notes": None}))
+            cards.append(card)
         if len(cards) == SUGGESTION_SIZE:
             break
     return cards

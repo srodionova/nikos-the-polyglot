@@ -150,7 +150,8 @@ async def test_offers_words_not_in_the_list_with_add_button(sessionmaker, levels
     assert "γράφω" in preview.args[0]
     assert "τρώω" not in preview.args[0]  # already saved
     keyboard = preview.kwargs["reply_markup"]
-    assert keyboard.inline_keyboard[0][0].text == "➕ Add 1 new"
+    assert keyboard.inline_keyboard[0][0].text == "✅ 1. γράφω"
+    assert keyboard.inline_keyboard[-1][0].text == "➕ Add 1"
 
 
 async def test_level_finished(sessionmaker, levels):
@@ -178,7 +179,7 @@ async def test_in_the_learners_language(sessionmaker, levels):
         query = await tap_level(make_context(levels), "A1")
         preview = query.message.edit_text.await_args
         assert preview.args[0].startswith("📦 <b>греческий, A1</b> · слов: 1")
-        assert preview.kwargs["reply_markup"].inline_keyboard[0][0].text == "➕ Добавить новые: 1"
+        assert preview.kwargs["reply_markup"].inline_keyboard[-1][0].text == "➕ Добавить: 1"
 
         query = await tap_level(make_context(levels), "B1")
         assert "уровня B1" in query.edit_message_text.await_args.args[0]

@@ -57,8 +57,9 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
   English-edition translation tables alone miss even "dog → собака". Russian input finds English words via
   WikDict ru–en. The translation language can't be the studied one. Missing dictionaries no longer stop startup.
 - [x] **/bundle <topic>** — "top 50 slang words", "kitchen": the AI picks the words (one call, translation and
-  example for the topic's meaning), the offline dictionary adds forms/IPA. Preview, then "Add N new" (words
-  already saved are marked ✓ and skipped); the daily new-card limit spreads them over days.
+  example for the topic's meaning), the offline dictionary adds forms/IPA. The preview is a checklist: every
+  new word starts ✅, tap to untick, ✅ All / ⬜ None, 20 words a page, then "➕ Add N" (words already saved are
+  marked ✓ and left out); the daily new-card limit spreads them over days. /suggest uses the same checklist.
 - [x] **Shorter review sessions** — a /review session stops after 50 answers (`REVIEW_SESSION_SIZE`); if more words are due, the summary offers "▶️ Next N" for another batch.
 - [x] **No 💡 notes** — they were mostly "form of word" remarks nobody reads. First dropped from review answers, then no longer made at all: new cards have no 💡 section, and old notes aren't shown.
 - [x] **A card that sticks** — the review answer shows an emoji beside the answer and a 🧠 one-line association, then the examples, with forms last so the sentences get read. A background job writes the hooks (20 words a minute, newest first), for old words too, so reviews never wait for the AI and every way of adding a word is covered.

@@ -117,18 +117,24 @@ async def run_command(context) -> tuple[MagicMock, MagicMock]:
     return update.message, status
 
 
-async def tap(context, action: str, bundle_id: str) -> MagicMock:
+async def tap(context, action: str, bundle_id: str, arg: int | None = None) -> MagicMock:
     message = make_message()
     message.text_html = "📦 preview"
     update = MagicMock()
-    update.callback_query.data = f"{bundle.BUNDLE_PREFIX}{action}:{bundle_id}"
+    update.callback_query.data = f"{bundle.BUNDLE_PREFIX}{action}:{bundle_id}" + ("" if arg is None else f":{arg}")
     update.callback_query.from_user.id = TELEGRAM_ID
     update.callback_query.message = message
     update.callback_query.answer = AsyncMock()
     update.callback_query.edit_message_text = message.edit_text
-    update.callback_query.edit_message_reply_markup = AsyncMock()
+    update.callback_query.edit_message_reply_markup = message.edit_reply_markup = AsyncMock()
     await bundle.on_callback(update, context)
     return message
+
+
+def checklist(message: MagicMock) -> list[str]:
+    """Button labels after a tap that only changed the keyboard."""
+    keyboard = message.edit_reply_markup.await_args.kwargs["reply_markup"]
+    return [button.text for row in keyboard.inline_keyboard for button in row]
 
 
 def buttons(message: MagicMock) -> list[str]:
@@ -152,13 +158,45 @@ async def test_preview_then_add_new_words(sessionmaker):
     preview = status.edit_text.await_args.args[0]
     assert "1. <b>lit</b> — офигенный" in preview
     assert "3. <b>chill</b> — отдыхать ✓" in preview  # already in the list
-    assert buttons(status) == ["➕ Add 2 new", "✖️ Cancel"]
+    assert "Untick the words you don't want" in preview
+    assert buttons(status) == ["✅ 1. lit", "✅ 2. bro", "✅ All", "⬜ None", "➕ Add 2", "✖️ Cancel"]
 
     [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
     message = await tap(context, bundle.ADD, bundle_id)
 
     assert await lemmas(sessionmaker) == ["bro", "chill", "lit"]
     assert "Added 2 words · 3 in your list" in message.edit_text.await_args.args[0]
+
+
+async def test_untick_words_to_leave_them_out(sessionmaker):
+    context = make_context(FakeSource(), ["slang"])
+    await run_command(context)
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+
+    message = await tap(context, bundle.TOGGLE, bundle_id, 0)
+    assert checklist(message)[:2] == ["⬜ 1. lit", "✅ 2. bro"]
+    assert "➕ Add 1" in checklist(message)
+
+    message = await tap(context, bundle.ADD, bundle_id)
+    assert await lemmas(sessionmaker) == ["bro", "chill"]
+    assert "Added 1 word · 2 in your list" in message.edit_text.await_args.args[0]
+
+
+async def test_none_then_add_asks_for_a_word(sessionmaker):
+    context = make_context(FakeSource(), ["slang"])
+    await run_command(context)
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+
+    message = await tap(context, bundle.NONE, bundle_id)
+    assert checklist(message)[:2] == ["⬜ 1. lit", "⬜ 2. bro"]
+
+    message = await tap(context, bundle.ADD, bundle_id)
+    assert message.edit_text.await_count == 0
+    assert await lemmas(sessionmaker) == ["chill"]
+    assert bundle_id in context.user_data[bundle.BUNDLES_KEY]  # still there to pick from
+
+    message = await tap(context, bundle.ALL, bundle_id)
+    assert "➕ Add 2" in checklist(message)
 
 
 async def test_cancel_adds_nothing(sessionmaker):
@@ -189,7 +227,14 @@ async def test_long_list_is_split_into_messages(sessionmaker):
     assert status.delete.await_count == 1
     last = status.chat.send_message.await_args
     assert len(last.args[0]) <= 4096
-    assert last.kwargs["reply_markup"] is not None
+    labels = [button.text for row in last.kwargs["reply_markup"].inline_keyboard for button in row]
+    assert labels[0] == "✅ 1. word0"
+    assert "1 / 5" in labels  # 20 words a page
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+
+    message = await tap(context, bundle.PAGE, bundle_id, 4)
+    assert checklist(message)[0] == "✅ 81. word80"
+    assert "➕ Add 100" in checklist(message)
 
 
 async def test_usage_without_topic(sessionmaker):

@@ -5,13 +5,14 @@ the whole list). The offline dictionary, when it has a word, adds its forms and 
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
 
 from language_learning_bot.config import settings
-from language_learning_bot.languages.base import LanguageProfile, NativeLanguage
+from language_learning_bot.languages.base import LITERAL, LanguageProfile, NativeLanguage
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.generator import ask_structured
 from language_learning_bot.services.cards.models import CardData, Example
@@ -32,6 +33,11 @@ class BundleWord(BaseModel):
     part_of_speech: Literal["noun", "verb", "adjective", "adverb", "other"]
     translation: str = Field(description="Short translation in the learner's language, for the meaning that fits the topic")
     example: Example | None = Field(description="One short natural sentence using the word in that meaning")
+    literal_meaning: str | None = Field(
+        default=None,
+        description="Only for idioms, whose words don't add up to the meaning: the word-for-word meaning in the "
+                    "learner's language. Otherwise null"
+    )
 
 
 class BundleResponse(BaseModel):
@@ -46,16 +52,23 @@ class Bundle:
 
 
 class BundleSource(Protocol):
-    async def word_list(self, topic: str, size: int, language: LanguageProfile, native: NativeLanguage) -> BundleResponse:
-        """Raises CardGenerationError on technical failure."""
+    async def word_list(
+        self, topic: str, size: int, language: LanguageProfile, native: NativeLanguage, avoid: Sequence[str] = (),
+    ) -> BundleResponse:
+        """`avoid`: words the learner has already, to leave out. Raises CardGenerationError on technical failure."""
 
 
 class AgentBundleSource:
 
-    async def word_list(self, topic: str, size: int, language: LanguageProfile, native: NativeLanguage) -> BundleResponse:
+    async def word_list(
+        self, topic: str, size: int, language: LanguageProfile, native: NativeLanguage, avoid: Sequence[str] = (),
+    ) -> BundleResponse:
+        prompt = f"Topic: {topic}\nNumber of words: {size}"
+        if avoid:
+            prompt += "\nThe learner knows these already, leave them out: " + "; ".join(avoid)
         return await ask_structured(
             system_prompt=_system_prompt(language, native),
-            prompt=f"Topic: {topic}\nNumber of words: {size}",
+            prompt=prompt,
             response_model=BundleResponse,
             model=settings.card_model,
             effort=settings.card_effort,
@@ -92,6 +105,9 @@ def build_bundle(response: BundleResponse, store: DictionaryStore | None) -> Bun
         else:
             card = CardData(lemma=item.word, part_of_speech=part_of_speech, translation=item.translation, examples=examples)
 
+        if item.literal_meaning:
+            card.forms = {**card.forms, LITERAL: item.literal_meaning}
+
         if (card.lemma, card.part_of_speech) not in {(c.lemma, c.part_of_speech) for c in cards}:
             cards.append(card)
 
@@ -116,5 +132,6 @@ topic really has fewer), the most useful and common ones first, without duplicat
 - translation: short, in {native.name}, for the meaning that fits the topic.
 - example: one short, natural sentence (A2–B2 level) using the word in that meaning, with a {native.name} translation;
   word_form is the exact text of the word as it appears in the sentence.
+- literal_meaning: only for idioms, the word-for-word meaning in {native.name}; null for everything else.
 - title: a short name for the list in {native.name}.
 """

@@ -97,6 +97,8 @@ GREECE = {
     "senses": [{"glosses": ["Greece (a country in Southeastern Europe, on the Balkan Peninsula)"]}],
 }
 
+HISTORY = {"word": "γράφω ιστορία", "pos": "phrase", "senses": [{"glosses": ["to make history"]}]}
+
 LETTER = {"word": "π", "pos": "character", "senses": [{"glosses": ["The lower case letter pi"]}]}
 
 
@@ -105,12 +107,12 @@ def store(tmp_path_factory) -> DictionaryStore:
     directory = tmp_path_factory.mktemp("dictionary")
     source = directory / "sample.jsonl.gz"
     with gzip.open(source, "wt", encoding="utf-8") as file:
-        for entry in [GRAFO, EGRAPSA, DROMOS, DROMOI, KALOS, KALA, GREECE, LETTER]:
+        for entry in [GRAFO, EGRAPSA, DROMOS, DROMOI, KALOS, KALA, GREECE, HISTORY, LETTER]:
             file.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     output = directory / "dictionary-el.db"
     stats = build(greek, {"kaikki": source}, output)
-    assert stats["entries"] == 5  # γράφω, δρόμος, καλός, καλά, Ελλάδα; forms and letters skipped
+    assert stats["entries"] == 6  # γράφω, δρόμος, καλός, καλά, Ελλάδα, γράφω ιστορία; forms and letters skipped
 
     return DictionaryStore(output, greek.sound_key)
 
@@ -223,6 +225,31 @@ async def test_generator_marks_typo_matches_with_a_notice(store):
 
     assert lookup.cards[0].lemma == "γράφω"
     assert "closest match" in lookup.notice
+
+
+def test_phrase_typed_in_another_form(store):
+    assert [match.card.lemma for match in store.lookup_phrase("έγραψα ιστορία")] == ["γράφω ιστορία"]
+    assert store.lookup_phrase("έγραψα") == []  # one word is not a phrase
+
+
+async def test_generator_finds_phrases_and_words_after_an_article(store):
+    generator = DictionaryCardGenerator({"el": store})
+
+    lookup = await generator.generate("έγραψα ιστορία", greek, NATIVE_LANGUAGES["en"])
+    assert lookup.cards[0].lemma == "γράφω ιστορία"
+    assert greek.pos_label(lookup.cards[0]) == "phrase"
+
+    lookup = await generator.generate("ο δρόμος", greek, NATIVE_LANGUAGES["en"])
+    assert lookup.cards[0].lemma == "δρόμος"
+
+
+async def test_phrase_is_never_taken_for_a_typo_of_one_word(store):
+    generator = DictionaryCardGenerator({"el": store})
+
+    # "γράφω ι" is a letter away from γράφω, but it was typed as two words
+    assert store.lookup_typo("γράφω ι")[0].card.lemma == "γράφω"
+    with pytest.raises(InvalidInput):
+        await generator.generate("γράφω ι", greek, NATIVE_LANGUAGES["en"])
 
 
 def test_sound_key_merges_same_sounding_spellings():

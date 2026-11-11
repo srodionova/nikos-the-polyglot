@@ -7,6 +7,7 @@ Schema:
     meta(key, value)
 """
 
+import itertools
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
@@ -41,6 +42,12 @@ CREATE TABLE meta (
     value TEXT NOT NULL
 );
 """
+
+
+# Phrase lookup by the dictionary forms of its words: longer input isn't a set phrase
+MAX_PHRASE_WORDS = 6
+MAX_LEMMAS_PER_WORD = 3
+MAX_PHRASE_COMBINATIONS = 50
 
 
 @dataclass
@@ -111,6 +118,34 @@ class DictionaryStore:
                 CardData.model_validate_json(card_json), form, description, bool(is_lemma), sense_count,
             ))
 
+        return matches[:limit]
+
+    def lookup_phrase(self, text: str, limit: int = 5) -> list[Match]:
+        """Phrases whose words are the dictionary forms of the words of `text`: "took part"
+        finds "take part", "kicked the bucket" finds "kick the bucket"."""
+
+        words = text.split()
+        if len(words) < 2 or len(words) > MAX_PHRASE_WORDS:
+            return []
+
+        # Each word as typed, plus the dictionary forms it can be a form of
+        options = []
+        for word in words:
+            lemmas = [word]
+            for match in self.lookup(word, limit=10):
+                if not match.is_lemma and " " not in match.card.lemma and match.card.lemma not in lemmas:
+                    lemmas.append(match.card.lemma)
+            options.append(lemmas[:MAX_LEMMAS_PER_WORD + 1])
+
+        matches = []
+        seen = set()
+        for combination in itertools.islice(itertools.product(*options), MAX_PHRASE_COMBINATIONS):
+            if list(combination) == words:
+                continue  # that's what lookup() already tried
+            for match in self.lookup(" ".join(combination)):
+                if match.is_lemma and match.card.lemma not in seen:
+                    seen.add(match.card.lemma)
+                    matches.append(match)
         return matches[:limit]
 
     def word_forms(self, lemma: str, part_of_speech: PartOfSpeech) -> set[str]:

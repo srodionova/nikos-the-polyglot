@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from language_learning_bot.i18n import t
 from language_learning_bot.languages import english_wiktionary
 from language_learning_bot.languages.base import (
+    LITERAL,
     TRANSLATION,
     EditableField,
     FormQuestion,
@@ -51,6 +52,11 @@ class EnglishCardResponse(BaseModel):
     part_of_speech: Literal["noun", "verb", "adjective", "adverb", "other"]
     ipa: str | None = Field(description="British pronunciation in IPA between slashes, e.g. /ɡəʊ/")
     translation: str = Field(description="Concise translation in the learner's language, up to 3 meanings separated by commas")
+    literal_meaning: str | None = Field(
+        default=None,
+        description="Only for idioms, whose words don't add up to the meaning: the word-for-word meaning in the "
+                    "learner's language (for 'kick the bucket' in Russian: 'пнуть ведро'). Otherwise null"
+    )
     verb_forms: VerbForms | None = Field(description="Only for verbs, otherwise null")
     noun_forms: NounForms | None = Field(description="Only for nouns, otherwise null")
     adjective_forms: AdjectiveForms | None = Field(description="Only for adjectives, otherwise null")
@@ -151,6 +157,10 @@ adjectives in the positive degree (good). Phrasal verbs and idioms keep their us
 The learner relies on the forms to memorize grammar, so they must be correct, especially irregular ones
 (go — went — gone, child — children, good — better — best).
 
+Fixed expressions, collocations and idioms (παίρνω μέρος, take part, kick the bucket) get a card of their own: never
+reduce them to their main word. Give the whole expression in its dictionary form, with the verb as above
+(took part -> take part, past took part), and the verb's forms for the whole expression. Phrases that work as no single part of speech are "other".
+
 Write translation, error, input_analysis and example translations in {native.name}.
 Translate verbs with the {native.name} infinitive.
 
@@ -180,6 +190,8 @@ exact text of the word as it appears in the sentence.
         forms = {key: value for key, value in (forms_model.model_dump() if forms_model else {}).items() if value}
         if response.ipa:
             forms["ipa"] = response.ipa
+        if response.literal_meaning:
+            forms[LITERAL] = response.literal_meaning
 
         return CardData(
             lemma=response.lemma,
@@ -201,6 +213,9 @@ exact text of the word as it appears in the sentence.
             f"<b>{escape(card.lemma)}</b>{f' {escape(ipa)}' if ipa else ''} · <i>{self.pos_label(card)}</i>",
             escape(card.translation),
         ]
+        literal = self.literal_line(card)
+        if literal:
+            lines.append(literal)
 
         forms = self.answer_forms(card)
         if forms:

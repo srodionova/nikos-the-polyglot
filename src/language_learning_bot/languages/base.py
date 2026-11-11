@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from language_learning_bot.i18n import t
+from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
 
@@ -32,6 +33,9 @@ class EditableField:
 
 
 TRANSLATION = EditableField("translation", "Translation")
+
+# Key in CardData.forms: an idiom's word-for-word meaning, in the learner's language
+LITERAL = "literal"
 
 
 @dataclass(frozen=True)
@@ -156,8 +160,20 @@ class LanguageProfile(ABC):
         return card.lemma
 
     def pos_label(self, card: CardData) -> str:
-        """Part of speech as shown next to the word, e.g. "noun, f." where gender matters."""
-        return t(f"pos.{card.part_of_speech.value}")
+        """Part of speech as shown next to the word, e.g. "noun, f." where gender matters.
+        Set phrases show as "phrase", idioms (whose words don't add up to the meaning) as "idiom"."""
+        label = t(f"pos.{card.part_of_speech.value}")
+        is_other = card.part_of_speech is PartOfSpeech.OTHER
+        if card.forms.get(LITERAL):
+            return t("pos.idiom") if is_other else f"{label}, {t('pos.idiom')}"
+        if is_other and " " in card.lemma.strip():
+            return t("pos.phrase")
+        return label
+
+    def literal_line(self, card: CardData) -> str | None:
+        """An idiom's word-for-word meaning, e.g. kick the bucket: literally "пнуть ведро"."""
+        literal = card.forms.get(LITERAL)
+        return f"🔍 {t('card.literally', text=escape(literal, quote=False))}" if literal else None
 
     def pronunciation(self, card: CardData) -> str | None:
         """Transcription shown next to the word, e.g. /ɡəʊ/; None where spelling is enough."""
@@ -192,6 +208,10 @@ class LanguageProfile(ABC):
             lines = [f"{native.flag} {meaning} · {pos}", "", f"{emoji}👉 {self.flag} {word}"]
         else:
             lines = [f"{self.flag} {word} · {pos}", "", f"{emoji}👉 {native.flag} <b>{meaning}</b>"]
+
+        literal = self.literal_line(card)
+        if literal:
+            lines.append(literal)
 
         if card.memory_hook:
             lines += ["", f"🧠 {escape(card.memory_hook, quote=False)}"]

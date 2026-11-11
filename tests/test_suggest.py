@@ -11,6 +11,8 @@ from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.bundles import BundleResponse
+from language_learning_bot.services.cards.generator import CardGenerationError
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 from language_learning_bot.services.dictionary.levels import (
@@ -124,6 +126,7 @@ def make_context(levels) -> SimpleNamespace:
 async def tap_level(context, level: str) -> MagicMock:
     message = MagicMock()
     message.edit_text = AsyncMock()
+    message.chat.send_action = AsyncMock()
     update = MagicMock()
     update.callback_query.data = suggest.SUGGEST_PREFIX + level
     update.callback_query.from_user.id = TELEGRAM_ID
@@ -186,3 +189,78 @@ async def test_in_the_learners_language(sessionmaker, levels):
         assert "уровня B1" in query.edit_message_text.await_args.args[0]
     finally:
         set_language(None)
+
+
+PHRASES = BundleResponse.model_validate({"title": "whatever", "words": [
+    {"word": "κάνω μπάνιο", "part_of_speech": "verb", "translation": "to have a bath", "example": None},
+    {"word": "παίρνω μέρος", "part_of_speech": "verb", "translation": "to take part", "example": None},
+    {"word": "βρέχει καρεκλοπόδαρα", "part_of_speech": "other", "translation": "it's raining cats and dogs",
+     "example": None, "literal_meaning": "it's raining chair legs"},
+]})
+
+
+class FakeSource:
+    def __init__(self, response=None, error=False):
+        self.response = response
+        self.error = error
+        self.calls = []
+
+    async def word_list(self, topic, size, language, native, avoid=()):
+        self.calls.append((topic, size))
+        self.avoided = list(avoid)
+        if self.error:
+            raise CardGenerationError("timed out")
+        return self.response
+
+
+async def test_phrases_for_a_level(sessionmaker, levels):
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        await WordRepository(session).create(
+            user_id=user.id, language="el", native_language="en", lemma="παίρνω μέρος",
+            part_of_speech=PartOfSpeech.VERB, translation="to take part",
+        )
+    source = FakeSource(PHRASES)
+    context = make_context(levels)
+    context.bot_data[bundle.SOURCE_KEY] = source
+
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock()
+    await suggest.suggest_command(update, context)
+    keyboard = update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert keyboard[-1][0].text == "🗣 Phrases and idioms"
+
+    query = await tap_level(context, suggest.PHRASES)
+    levels_keyboard = query.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert levels_keyboard[0][0].callback_data == "suggest:phrases:A1"
+
+    query = await tap_level(context, "phrases:B1")
+
+    topic, size, *_ = source.calls[0]
+    assert "B1" in topic and size == suggest.SUGGESTION_SIZE
+    assert source.avoided == ["παίρνω μέρος"]  # saved phrases, not single words like τρώω
+    preview = query.message.edit_text.await_args.args[0]
+    assert preview.startswith("📦 <b>Greek B1: phrases</b>")
+    assert "✅ 1. <b>κάνω μπάνιο</b>" in preview
+    assert "✓ 2. <b>παίρνω μέρος</b>" in preview  # already saved
+    assert "✅ 3. <b>βρέχει καρεκλοπόδαρα</b>" in preview
+
+
+async def test_no_phrases_button_without_the_ai(sessionmaker, levels):
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.reply_text = AsyncMock()
+    await suggest.suggest_command(update, make_context(levels))
+
+    keyboard = update.message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert all(button.text != "🗣 Phrases and idioms" for row in keyboard for button in row)
+
+
+async def test_phrase_suggestions_fail(sessionmaker, levels):
+    context = make_context(levels)
+    context.bot_data[bundle.SOURCE_KEY] = FakeSource(error=True)
+
+    query = await tap_level(context, "phrases:A2")
+
+    assert "Couldn't make the list" in query.edit_message_text.await_args.args[0]

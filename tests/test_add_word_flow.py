@@ -39,7 +39,7 @@ class FakeGenerator:
 
     async def generate(self, text, language, native, previous=None, feedback=None):
         self.calls.append(dict(text=text, previous=previous, feedback=feedback))
-        if text.lower() in ("xyz", "κουκουλοφόρος"):
+        if text.lower() in ("xyz", "κουκουλοφόρος", "κάνω μπάνιο", "βρέχει καρεκλοπόδαρα"):
             raise InvalidInput("Not a Greek word", ["ξέρω"])
         if text == "καλά":
             return Lookup([KALA_ADVERB, KALOS])
@@ -69,6 +69,7 @@ KOUKOULOFOROS = CardData(lemma="κουκουλοφόρος", part_of_speech=Part
 # What the fake agent finds for words the fake dictionary lacks or only guesses
 AGENT_KNOWS = {
     "κουκουλοφόρος": KOUKOULOFOROS,
+    "κάνω μπάνιο": CardData(lemma="κάνω μπάνιο", part_of_speech=PartOfSpeech.VERB, translation="to have a bath"),
     "γραφο": CardData(lemma="γραφό", part_of_speech=PartOfSpeech.OTHER, translation="(the AI's reading)"),
 }
 
@@ -550,3 +551,29 @@ async def test_a_too_long_word_does_not_stop_the_others(sessionmaker, context):
     assert replies[0].text == "Send me one word or a short phrase."
     replies[0].edit_text.assert_not_awaited()
     assert "<b>γράφω</b>" in last_text(replies[1])
+
+
+async def test_phrase_the_dictionary_lacks_goes_to_the_ai_at_once(sessionmaker):
+    agent = FakeAgent()
+    context = make_context(fallback=agent)
+
+    status, draft_id = await send_word(context, "κάνω μπάνιο")
+
+    assert "<b>κάνω μπάνιο</b>" in last_text(status)
+    assert [call["text"] for call in agent.calls] == ["κάνω μπάνιο"]
+    assert "🔄 Regenerate" in button_labels(status)
+    assert await missing_words(sessionmaker) == []
+
+
+async def test_phrase_unknown_to_the_ai_too(sessionmaker):
+    status, _ = await send_word(make_context(fallback=FakeAgent()), "βρέχει καρεκλοπόδαρα")
+
+    assert "Not a Greek word" in last_text(status)
+    assert button_labels(status) == []
+
+
+async def test_phrase_without_ai_is_saved_for_later(sessionmaker, context):
+    status, _ = await send_word(context, "κάνω μπάνιο")
+
+    assert "Ask AI" not in last_text(status)
+    assert await missing_words(sessionmaker) == [("κάνω μπάνιο", 1)]

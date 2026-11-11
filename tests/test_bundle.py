@@ -48,8 +48,9 @@ class FakeSource:
         self.error = error
         self.calls = []
 
-    async def word_list(self, topic, size, language, native):
+    async def word_list(self, topic, size, language, native, avoid=()):
         self.calls.append((topic, size, language.code, native.code))
+        self.avoided = list(avoid)
         if self.error:
             raise CardGenerationError("timed out")
         return self.response
@@ -63,6 +64,21 @@ class FakeSource:
 ])
 def test_bundle_size(topic, size):
     assert bundle_size(topic) == size
+
+
+def test_idioms_keep_their_literal_meaning():
+    response = BundleResponse.model_validate({"title": "Idioms", "words": [
+        {"word": "lit", "part_of_speech": "adjective", "translation": "офигенный", "example": None,
+         "literal_meaning": "зажжённый"},
+        {"word": "spill the beans", "part_of_speech": "other", "translation": "проболтаться", "example": None,
+         "literal_meaning": "рассыпать бобы"},
+    ]})
+
+    lit, beans = build_bundle(response, FakeStore()).cards
+
+    assert lit.forms == {"ipa": "/lɪt/", "literal": "зажжённый"}
+    assert DICTIONARY_LIT.forms == {"ipa": "/lɪt/"}  # the dictionary's card is left alone
+    assert beans.forms == {"literal": "рассыпать бобы"}
 
 
 def test_bundle_uses_the_topic_translation_and_dictionary_forms():

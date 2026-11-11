@@ -13,6 +13,11 @@ from language_learning_bot.services.dictionary.translations import TranslationIn
 MAX_TRANSLATIONS = 5
 
 
+def word_count(text: str) -> int:
+    """Words in a phrase; hyphenated ones count apart (σιγά-σιγά is σιγά σιγά)."""
+    return len(text.replace("-", " ").split())
+
+
 class DictionaryCardGenerator:
     supports_feedback = False
     supports_regenerate = False
@@ -47,8 +52,22 @@ class DictionaryCardGenerator:
         matches = await asyncio.to_thread(store.lookup, text)
         notice = None
 
+        article, rest = language.split_article(text)
+        if not matches and article:
+            # "το σπίτι", "a dog": the word itself
+            text = rest
+            matches = await asyncio.to_thread(store.lookup, text)
+
         if not matches:
-            matches = await asyncio.to_thread(store.lookup_typo, text)
+            # "took part" -> "take part"
+            matches = await asyncio.to_thread(store.lookup_phrase, text)
+
+        if not matches:
+            # A phrase is never "closest" to a single word: "πήρα μέρος" isn't a typo of πειράζω
+            matches = [
+                match for match in await asyncio.to_thread(store.lookup_typo, text)
+                if word_count(match.card.lemma) == word_count(text)
+            ]
             notice = t("lookup.closest", text=text)
 
         if not matches:

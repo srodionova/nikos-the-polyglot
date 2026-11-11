@@ -19,6 +19,7 @@
     "📈 /suggest offers words for your level, A1 to C2."
   ],
   "info.adding_ai": [
+    "🗣 /suggest also has <b>Phrases and idioms</b>: set expressions for your level, picked by the AI. Idioms come with their word-for-word meaning.",
     "🧠 The AI gives each word an emoji and a memory hook, shown on the review answer. Tap 🧠 👎 if one doesn't help, and you'll get another.",
     "🤖 <b>Ask AI</b> describes a word the dictionary doesn't have, or gets a better card when the dictionary picks the wrong word."
   ],
@@ -110,6 +111,10 @@
   "suggest.level_done": "🎉 You have every {level} word already. Try the next level: /suggest",
   "suggest.no_cards": "🤷 I have no cards for the {level} words left. Try the next level: /suggest",
   "suggest.not_installed": "The {language} word lists aren't installed yet: uv run import-dictionary {code}",
+  "button.phrases": "🗣 Phrases and idioms",
+  "suggest.choose_phrase_level": "🗣 Set phrases, collocations and idioms in {language}. For which level?",
+  "suggest.picking_phrases": "🗣 Picking {level} phrases… (about a minute)",
+  "suggest.phrases_title": "{language} {level}: phrases",
   "bundle.word_count": "{count} words",
   "bundle.already_saved": "✓ already in your list",
   "bundle.have_all": "You have all of these already.",
@@ -297,6 +302,9 @@
   "pos.adjective": "adjective",
   "pos.adverb": "adverb",
   "pos.other": "other",
+  "pos.phrase": "phrase",
+  "pos.idiom": "idiom",
+  "card.literally": "literally: «{text}»",
   "gender.masculine": "m.",
   "gender.feminine": "f.",
   "gender.neuter": "n.",

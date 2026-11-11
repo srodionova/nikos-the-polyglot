@@ -142,6 +142,31 @@ def test_render_and_answer():
     assert "👉 🇬🇧 <b>go</b> /ɡəʊ/" in answer
 
 
+def test_idiom_card_shows_its_literal_meaning():
+    card = english.to_card(EnglishCardResponse(
+        is_valid=True, error=None, suggestions=[], input_analysis=None,
+        lemma="kick the bucket", part_of_speech="other", ipa=None, translation="умереть",
+        literal_meaning="пнуть ведро",
+        verb_forms=None, noun_forms=None, adjective_forms=None, examples=[],
+    ))
+
+    assert card.forms == {"literal": "пнуть ведро"}
+    html = english.render(card)
+    assert html.startswith("<b>kick the bucket</b> · <i>idiom</i>\nумереть\n🔍 literally: «пнуть ведро»")
+    assert "🔍 literally: «пнуть ведро»" in english.render_answer(card, recall=False, native=RUSSIAN)
+    assert english.form_questions(card) == []
+
+
+def test_phrase_labels():
+    phrase = CardData(lemma="by the way", part_of_speech=PartOfSpeech.OTHER, translation="кстати")
+    assert english.pos_label(phrase) == "phrase"
+    verb = CardData(lemma="take part", part_of_speech=PartOfSpeech.VERB, translation="участвовать")
+    assert english.pos_label(verb) == "verb"
+    idiom = verb.model_copy(update={"forms": {"literal": "взять часть"}})
+    assert english.pos_label(idiom) == "verb, idiom"
+    assert english.pos_label(CardData(lemma="of", part_of_speech=PartOfSpeech.OTHER, translation="из")) == "other"
+
+
 def test_typed_answer_may_start_with_to_or_an_article():
     assert english.split_article("to go") == ("to", "go")
     assert english.split_article("a dog") == ("a", "dog")

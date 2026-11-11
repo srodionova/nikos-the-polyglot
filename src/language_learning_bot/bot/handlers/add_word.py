@@ -8,6 +8,7 @@ change request that regenerates the card.
 
 When the dictionary has nothing for a word, the user can ask the agent (fallback
 generator) to describe it instead, or skip; the word stays in /missing until described.
+A phrase the dictionary lacks goes to the agent straight away.
 """
 
 import logging
@@ -38,6 +39,7 @@ from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.generator import CardGenerationError, CardGenerator
 from language_learning_bot.services.cards.models import CardData
+from language_learning_bot.services.dictionary.generator import word_count
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +291,12 @@ async def _generate_preview(
     try:
         lookup = await generator.generate(text, language, native, previous=previous, feedback=feedback)
     except InvalidInput as error:
+        if generator_key == GENERATOR_KEY and word_count(text) > 1 and context.bot_data.get(FALLBACK_KEY) is not None:
+            # The dictionary has few set phrases (Greek ones especially): no point offering the button
+            await status.edit_text(t("add.asking_ai", text=escape(text)), parse_mode=ParseMode.HTML)
+            await _generate_preview(status, context, user, text, draft_id=draft_id, generator_key=FALLBACK_KEY)
+            return
+
         reply = f"🤔 {escape(error.message)}"
         if error.suggestions:
             reply += "\n\n" + t("add.did_you_mean", words=", ".join(f"<b>{escape(s)}</b>" for s in error.suggestions))

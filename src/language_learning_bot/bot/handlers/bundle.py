@@ -113,7 +113,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await status.edit_text(t("bundle.nothing_found", topic=escape(topic)))
         return
 
-    new_cards = await _new_cards(user, bundle.cards)
+    new_cards = await unsaved_cards(user, bundle.cards)
     await show_preview(status, context, language, bundle, new_cards)
 
 
@@ -300,7 +300,7 @@ def _split(lines: list[str]) -> list[str]:
     return chunks
 
 
-async def _new_cards(user: User, cards: list[CardData]) -> list[CardData]:
+async def unsaved_cards(user: User, cards: list[CardData]) -> list[CardData]:
     async with SessionLocal() as session:
         repo = WordRepository(session)
         return [

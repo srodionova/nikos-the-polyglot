@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from language_learning_bot.i18n import t
 from language_learning_bot.languages import greek_wiktionary
 from language_learning_bot.languages.base import (
+    LITERAL,
     TRANSLATION,
     EditableField,
     FormQuestion,
@@ -62,6 +63,11 @@ class GreekCardResponse(BaseModel):
     lemma: str = Field(description="Dictionary form without article, e.g. γράφω, δρόμος, καλός")
     part_of_speech: Literal["noun", "verb", "adjective", "adverb", "other"]
     translation: str = Field(description="Concise translation in the learner's language, up to 3 meanings separated by commas")
+    literal_meaning: str | None = Field(
+        default=None,
+        description="Only for idioms, whose words don't add up to the meaning: the word-for-word meaning in the "
+                    "learner's language (for 'kick the bucket' in Russian: 'пнуть ведро'). Otherwise null"
+    )
     verb_forms: VerbForms | None = Field(description="Only for verbs, otherwise null")
     noun_forms: NounForms | None = Field(description="Only for nouns, otherwise null")
     adjective_forms: AdjectiveForms | None = Field(description="Only for adjectives, otherwise null")
@@ -152,6 +158,10 @@ Write all Greek in standard monotonic orthography with correct accents, even if 
 The learner relies on these forms to memorize grammar, so they must be correct; for irregular words use the real
 irregular forms (e.g. λέω — είπα — θα πω).
 
+Fixed expressions, collocations and idioms (παίρνω μέρος, take part, kick the bucket) get a card of their own: never
+reduce them to their main word. Give the whole expression in its dictionary form, with the verb as above
+(πήρα μέρος -> παίρνω μέρος, past πήρα μέρος, future θα πάρω μέρος), and the verb's forms for the whole expression. Phrases that work as no single part of speech are "other".
+
 Write translation, error, input_analysis and example translations in {native.name}.
 Translate verbs as infinitives in {native.name} (e.g. "to write" in English).
 
@@ -177,13 +187,16 @@ exact text of the word as it appears in the sentence.
             PartOfSpeech.NOUN: response.noun_forms,
             PartOfSpeech.ADJECTIVE: response.adjective_forms,
         }
-        forms = forms_by_pos.get(part_of_speech)
+        forms_model = forms_by_pos.get(part_of_speech)
+        forms = forms_model.model_dump() if forms_model else {}
+        if response.literal_meaning:
+            forms[LITERAL] = response.literal_meaning
 
         return CardData(
             lemma=response.lemma,
             part_of_speech=part_of_speech,
             translation=response.translation,
-            forms=forms.model_dump() if forms else {},
+            forms=forms,
             examples=response.examples,
         )
 
@@ -203,6 +216,9 @@ exact text of the word as it appears in the sentence.
             f"<b>{escape(self.headword(card))}</b> · <i>{self.pos_label(card)}</i>",
             escape(card.translation),
         ]
+        literal = self.literal_line(card)
+        if literal:
+            lines.append(literal)
 
         form_lines = self._render_forms(card)
         if form_lines:

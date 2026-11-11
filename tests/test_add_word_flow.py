@@ -499,3 +499,54 @@ async def test_no_ask_ai_without_fallback(sessionmaker, context):
     for word in ("γραφο", "έγραψα"):
         status, _ = await send_word(context, word)
         assert "🤖 Ask AI" not in button_labels(status)
+
+
+def test_split_words():
+    assert add_word.split_words("έγραψα") == ["έγραψα"]
+    assert add_word.split_words("give up") == ["give up"]
+    assert add_word.split_words("γράφω, καλά;σπίτι\n\nτο νερό\n,") == ["γράφω", "καλά", "σπίτι", "το νερό"]
+    assert add_word.split_words("καλά, καλά") == ["καλά"]
+    assert add_word.split_words(" , \n") == []
+
+
+async def send_words(context, text: str) -> list[MagicMock]:
+    """Send one message; returns every message the bot replied with, in order."""
+    update, _ = text_update(text)
+    replies = []
+
+    async def reply(text, **kwargs):
+        replies.append(make_message(len(replies)))
+        replies[-1].text = text
+        return replies[-1]
+
+    update.message.reply_text = AsyncMock(side_effect=reply)
+    await add_word.on_text(update, context)
+    return replies
+
+
+async def test_several_words_get_a_card_each(sessionmaker, context):
+    replies = await send_words(context, "έγραψα\nκαλά, xyz")
+
+    assert [call["text"] for call in context.bot_data[add_word.GENERATOR_KEY].calls] == ["έγραψα", "καλά", "xyz"]
+    assert "<b>γράφω</b>" in last_text(replies[0])
+    assert "<b>καλά</b>" in last_text(replies[1])
+    assert "Not a Greek word" in last_text(replies[2])
+    assert len(context.user_data[add_word.DRAFTS_KEY]) == 2
+
+
+async def test_too_many_words_takes_the_first(sessionmaker, context, monkeypatch):
+    monkeypatch.setattr(add_word, "MAX_WORDS_PER_MESSAGE", 2)
+    replies = await send_words(context, "a, b, c, d")
+
+    assert len(replies) == 3
+    assert [call["text"] for call in context.bot_data[add_word.GENERATOR_KEY].calls] == ["a", "b"]
+    assert replies[2].text == "I took the first 2 words. Send the rest again: c, d"
+
+
+async def test_a_too_long_word_does_not_stop_the_others(sessionmaker, context):
+    replies = await send_words(context, "x" * 61 + "\nέγραψα")
+
+    assert [call["text"] for call in context.bot_data[add_word.GENERATOR_KEY].calls] == ["έγραψα"]
+    assert replies[0].text == "Send me one word or a short phrase."
+    replies[0].edit_text.assert_not_awaited()
+    assert "<b>γράφω</b>" in last_text(replies[1])

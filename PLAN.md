@@ -77,6 +77,7 @@ Modern Greek has no infinitive; the dictionary form is the 1st person singular p
 - [x] **Translation after dictation** — a right answer in 🎧 Dictation ends with the word's translation, since the mode never shows its meaning.
 - [x] **Better memory hooks** — the AI looks for a real shared root or international word first, then a sound-alike of most of the word, and leaves the hook out rather than force a pun. 🧠 👎 on an answer clears a bad hook; the background job writes another that avoids the turned-down ideas, and after 3 the word goes without.
 - [x] **Forms in /review** — each word has a third, 🧩 Forms card with its own FSRS schedule, so a forgotten past tense doesn't set back the meaning. It starts once the recall card is in regular review, asks one of the word's forms at random (the same questions as the /practice drill), and has its own daily limit (`NEW_FORMS_PER_DAY`, 10) on top of new words. Words without forms (adverbs, regular English words) never show it. Like the meaning cards, it's never asked the same day as another card of the word. Leech help and word stages (/list, /stats) only look at the meaning cards.
+- [x] **Several words in one message** — one per line, or separated by commas or semicolons (not spaces: "give up" is one entry). Each gets its own preview, as if sent separately, in the order typed; up to 10 per message (the rest are named back to resend). A too-long entry gets the usual hint without stopping the others.
 
 ### Sources checked and rejected
 

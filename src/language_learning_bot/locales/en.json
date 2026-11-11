@@ -14,6 +14,7 @@
     "➕ <b>Adding words</b>",
     "Send me any word, in any form: <i>{form}</i> finds <b>{lemma}</b>. Small typos are fine. You can also type its translation: <i>{translation}</i> → <b>{word}</b>.",
     "You get a card with the translation, grammar (verb tenses and other forms worth learning) and examples. Check it, edit it if needed, and save.",
+    "Several words at once? Put each on its own line, or separate them with commas: every word gets its own card.",
     "📦 /bundle adds a whole topic at once, e.g. <i>/bundle top 50 slang words</i>.",
     "📈 /suggest offers words for your level, A1 to C2."
   ],
@@ -134,6 +135,7 @@
   "common.empty_list": "📭 Your list is empty. Send me a word to add it.",
   "common.error": "⚠️ Something went wrong. Please try again.",
   "add.too_long": "Send me one word or a short phrase.",
+  "add.too_many": "I took the first {max} words. Send the rest again: {rest}",
   "add.looking_up": "🔎 Looking up «{text}»…",
   "add.expired": "This preview has expired. Send the word again.",
   "add.regenerating": "🔄 Regenerating «{text}»…",

@@ -1,5 +1,7 @@
 """Add-word flow: text message -> card preview -> Save / Other meaning / Edit / Discard.
 
+A message with several words (one per line, or separated by commas) gets a preview for each.
+
 Edit opens a menu of the card's editable fields (translation, verb forms); the user picks
 one and sends the new value. With the agent generator, the menu also offers a free-text
 change request that regenerates the card.
@@ -9,6 +11,7 @@ generator) to describe it instead, or skip; the word stays in /missing until des
 """
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from html import escape
@@ -45,7 +48,9 @@ DRAFTS_KEY = "drafts"             # in user_data: {draft_id: Draft}
 EDITING_KEY = "editing_draft"
 
 MAX_INPUT_LENGTH = 60
-MAX_DRAFTS = 20
+# Words sent in one message (one per line, or comma-separated) each get a card
+MAX_WORDS_PER_MESSAGE = 10
+MAX_DRAFTS = 30
 
 
 @dataclass
@@ -86,12 +91,39 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _apply_edit(update, context, user, editing, text)
         return
 
-    if len(text) > MAX_INPUT_LENGTH:
+    words = split_words(text)
+    if not words:
         await update.message.reply_text(t("add.too_long"))
         return
 
-    status = await update.message.reply_text(t("add.looking_up", text=text))
-    await _generate_preview(status, context, user, text)
+    words, rest = words[:MAX_WORDS_PER_MESSAGE], words[MAX_WORDS_PER_MESSAGE:]
+    # All placeholders first, so the cards come in the order the words were typed
+    statuses = [
+        await update.message.reply_text(
+            t("add.too_long") if len(word) > MAX_INPUT_LENGTH else t("add.looking_up", text=word),
+        )
+        for word in words
+    ]
+    if rest:
+        await update.message.reply_text(
+            t("add.too_many", max=MAX_WORDS_PER_MESSAGE, rest=", ".join(rest)),
+        )
+
+    for word, status in zip(words, statuses):
+        if len(word) <= MAX_INPUT_LENGTH:
+            await _generate_preview(status, context, user, word)
+
+
+def split_words(text: str) -> list[str]:
+    """The words of a message, one per line or separated by commas or semicolons: each gets
+    its own card. Spaces don't separate: "give up" and "το σπίτι" are one entry."""
+
+    words = []
+    for word in re.split(r"[\n,;]+", text):
+        word = word.strip()
+        if word and word not in words:
+            words.append(word)
+    return words
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

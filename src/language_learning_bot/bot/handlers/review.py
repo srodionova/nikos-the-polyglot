@@ -3,6 +3,7 @@
 /review follows the FSRS schedule: each due card is asked in a mode that fits how well it's
 known (see services/review/modes.py) and the answer updates the schedule.
 /practice quizzes random words in a mode the learner picks and records nothing.
+Both can be limited to one of the learner's lists (/lists): see start_review and practice_menu_keyboard.
 
 Button answers edit the session message in place; a typed answer gets the next card as a
 new message.
@@ -37,8 +38,10 @@ from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.models.review import Confidence, Direction, QuizMode, ReviewCard
 from language_learning_bot.models.user import User
+from language_learning_bot.models.word_list import WordList
 from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.word_lists import WordListRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services import audio, memory_hooks
 from language_learning_bot.services.cards.models import CardData
@@ -100,6 +103,9 @@ class ReviewSession:
     again: int = 0
     challenge: Challenge | None = None
     practice: Practice | None = None  # set for /practice rounds
+    # Set when reviewing one list: only its words are asked
+    list_id: int | None = None
+    list_name: str | None = None
     # The message showing the session; its buttons are removed when a typed answer moves on
     chat_id: int | None = None
     message_id: int | None = None
@@ -114,12 +120,26 @@ async def review_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text(t("common.setup_first"))
         return
 
+    await start_review(update.message, context, user)
+
+
+async def start_review(
+    message: Message,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    word_list: WordList | None = None,
+) -> None:
+    """A review session in reply to `message`: all due cards, or only those of `word_list`."""
+
     await _end_previous_session(context)
-    review_session = ReviewSession()
+    review_session = ReviewSession(
+        list_id=word_list.id if word_list else None,
+        list_name=word_list.name if word_list else None,
+    )
     context.user_data[SESSION_KEY] = review_session
 
     html, keyboard = await _next_screen(context, user)
-    await _send(update.message, review_session, html, keyboard)
+    await _send(message, review_session, html, keyboard)
 
 
 async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -144,15 +164,24 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    mode = PracticeMode(query.data.removeprefix(kb.PRACTICE_PREFIX))
+    mode, list_id = kb.parse_practice_callback(query.data)
     user = await _load_user(query.from_user.id)
     language = STUDY_LANGUAGES[user.study_language]
 
+    word_list = None
     async with SessionLocal() as session:
         cards = await ReviewRepository(session).all_cards(user.id, language.code)
+        if list_id is not None:
+            lists = WordListRepository(session)
+            word_list = await lists.get(list_id, user.id)
+            word_ids = await lists.word_ids(list_id) if word_list else set()
+
+    if list_id is not None and not word_ids:
+        await query.answer(t("lists.empty"), show_alert=True)
+        return
 
     try:
-        items = plan_round(cards, mode, language, _random)
+        items = plan_round(cards, mode, language, _random, word_ids=word_ids if list_id is not None else None)
     except NotEnoughWords as error:
         # A pop-up rather than an edit: a second tap would leave the text unchanged and Telegram rejects that
         await query.answer(f"🤷 {error.message}", show_alert=True)
@@ -167,6 +196,7 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     await _end_previous_session(context)
     review_session = ReviewSession(
         practice=Practice(items=[(card.id, quiz_mode) for card, quiz_mode in items], total=len(items)),
+        list_name=word_list.name if word_list else None,
         chat_id=query.message.chat_id,
         message_id=query.message.message_id,
     )
@@ -200,9 +230,20 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if action == kb.MORE:
         await query.answer()
         await _end_previous_session(context)
-        next_session = ReviewSession(chat_id=query.message.chat_id, message_id=query.message.message_id)
+        user = await _load_user(query.from_user.id)
+        # The list, if the finished session was of one
+        word_list = None
+        if card_id is not None:
+            async with SessionLocal() as session:
+                word_list = await WordListRepository(session).get(card_id, user.id)
+        next_session = ReviewSession(
+            list_id=card_id,
+            list_name=word_list.name if word_list else None,
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+        )
         context.user_data[SESSION_KEY] = next_session
-        html, keyboard = await _next_screen(context, await _load_user(query.from_user.id))
+        html, keyboard = await _next_screen(context, user)
         await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
 
@@ -408,12 +449,19 @@ async def _next_screen(
     language = STUDY_LANGUAGES[user.study_language]
     now = utcnow()
 
+    word_ids = None
     async with SessionLocal() as session:
-        cards, queue = await load_queue(ReviewRepository(session), user, language.code, now)
+        if review_session.list_id is not None:
+            word_ids = await WordListRepository(session).word_ids(review_session.list_id)
+        cards, queue = await load_queue(ReviewRepository(session), user, language.code, now, word_ids)
 
     if not cards:
         context.user_data.pop(SESSION_KEY, None)
         return t("common.empty_list"), None
+
+    if word_ids is not None and not word_ids and review_session.practice is None:
+        context.user_data.pop(SESSION_KEY, None)
+        return t("lists.empty"), None
 
     if review_session.practice is not None:
         html, keyboard = _next_practice_screen(context, user, language, cards, now, result_line)
@@ -433,7 +481,10 @@ async def _next_screen(
         # Cards shown early aren't really waiting: they come back on their own in a few minutes
         waiting = 0 if queue.early else len(queue.cards)
         html = _summary(review_session, None, stopped=False, waiting=waiting)
-        keyboard = kb.next_batch_keyboard(min(waiting, settings.review_session_size)) if waiting else None
+        keyboard = (
+            kb.next_batch_keyboard(min(waiting, settings.review_session_size), review_session.list_id)
+            if waiting else None
+        )
         return (f"{result_line}\n\n{html}" if result_line else html), keyboard
 
     card = queue.cards[0]
@@ -448,7 +499,7 @@ async def _next_screen(
     if lines:
         lines.append("")
     left = min(len(queue.cards), left_in_session)
-    lines += [_direction_label(user, card), "", question, "", f"<i>{t('review.left', count=left)}</i>"]
+    lines += [_direction_label(user, card), "", question, "", _progress_line(review_session, t("review.left", count=left))]
 
     return "\n".join(lines), keyboard
 
@@ -484,8 +535,16 @@ def _next_practice_screen(
     number = practice.total - len(practice.items)
     lines = [result_line, ""] if result_line else []
     label = t(PRACTICE_LABELS[challenge.mode]) if challenge.mode in PRACTICE_LABELS else _direction_label(user, card)
-    lines += [label, "", question, "", f"<i>{t('review.practice_progress', number=number, total=practice.total)}</i>"]
+    progress = t("review.practice_progress", number=number, total=practice.total)
+    lines += [label, "", question, "", _progress_line(review_session, progress)]
     return "\n".join(lines), keyboard
+
+
+def _progress_line(review_session: ReviewSession, progress: str) -> str:
+    """"12 left", and the list's name when the session is of one."""
+    if review_session.list_name:
+        progress += f" · 📂 {escape(review_session.list_name)}"
+    return f"<i>{progress}</i>"
 
 
 PRACTICE_LABELS = {QuizMode.FORM: "practice.forms", QuizMode.DICTATION: "practice.dictation"}

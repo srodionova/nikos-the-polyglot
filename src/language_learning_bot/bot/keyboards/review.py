@@ -9,7 +9,7 @@ from language_learning_bot.services.review.practice import PracticeMode
 from language_learning_bot.services.review.scheduler import format_interval
 
 REVIEW_PREFIX = "rev:"
-PRACTICE_PREFIX = "prac:"  # + PracticeMode value
+PRACTICE_PREFIX = "prac:"  # + PracticeMode value, then ":" + list id for a list's words
 
 SHOW = "show"          # flashcard: reveal the answer; arg: Confidence
 SKIP = "skip"          # flashcard: "I know it", rate without revealing the answer
@@ -21,7 +21,7 @@ I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
 LISTEN = "listen"      # on an answer: send the word and example as a voice message
 BAD_HOOK = "hook"      # on an answer: the memory hook doesn't help, write another
 STOP = "stop"
-MORE = "more"          # after a full session: start the next batch
+MORE = "more"          # after a full session: start the next batch; card id slot: the list id, if any
 
 # Buttons show only the emoji: four "Good · 10m"-style labels get truncated on Telegram Desktop
 RATING_EMOJI = {
@@ -72,8 +72,10 @@ def _stop_row(listen_to: int | None = None, hook_of: int | None = None) -> list[
     return row
 
 
-def next_batch_keyboard(size: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton(t("button.next_batch", size=size), callback_data=callback(MORE))]])
+def next_batch_keyboard(size: int, list_id: int | None = None) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(t("button.next_batch", size=size), callback_data=callback(MORE, list_id))],
+    ])
 
 
 def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:
@@ -144,12 +146,21 @@ def after_mistake_keyboard(
     return InlineKeyboardMarkup([row, _stop_row(card_id if listen else None, card_id if hook else None)])
 
 
-def practice_menu_keyboard() -> InlineKeyboardMarkup:
+def practice_menu_keyboard(list_id: int | None = None) -> InlineKeyboardMarkup:
+    """`list_id`: practice only the words of that list."""
+
     def button(key: str, mode: PracticeMode) -> InlineKeyboardButton:
-        return InlineKeyboardButton(t(key), callback_data=PRACTICE_PREFIX + mode.value)
+        data = PRACTICE_PREFIX + mode.value + ("" if list_id is None else f":{list_id}")
+        return InlineKeyboardButton(t(key), callback_data=data)
 
     return InlineKeyboardMarkup([
         [button("practice.mixed", PracticeMode.MIXED), button("practice.mc", PracticeMode.MULTIPLE_CHOICE)],
         [button("practice.gap", PracticeMode.FILL_GAP), button("practice.typing", PracticeMode.TYPING)],
         [button("practice.forms", PracticeMode.FORMS), button("practice.dictation", PracticeMode.DICTATION)],
     ])
+
+
+def parse_practice_callback(data: str) -> tuple[PracticeMode, int | None]:
+    """"prac:mc" -> (MULTIPLE_CHOICE, None); "prac:mc:7" -> (MULTIPLE_CHOICE, 7)."""
+    mode, _, list_id = data.removeprefix(PRACTICE_PREFIX).partition(":")
+    return PracticeMode(mode), int(list_id) if list_id else None

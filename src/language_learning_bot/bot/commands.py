@@ -13,7 +13,7 @@ from language_learning_bot.i18n import DEFAULT_LANGUAGE, LOCALES, t
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = ("review", "practice", "bundle", "suggest", "list", "stats", "missing", "reminders", "settings", "info")
+COMMANDS = ("review", "practice", "bundle", "suggest", "lists", "list", "stats", "missing", "reminders", "settings", "info")
 
 
 def menu(ui: str) -> list[BotCommand]:

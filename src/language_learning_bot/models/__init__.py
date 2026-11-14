@@ -3,6 +3,7 @@ from language_learning_bot.models.missing_word import MissingWord
 from language_learning_bot.models.review import Direction, QuizMode, ReviewCard, ReviewLog
 from language_learning_bot.models.user import User
 from language_learning_bot.models.word import PartOfSpeech, Word
+from language_learning_bot.models.word_list import WordList, WordListItem
 
 __all__ = [
     "Direction",
@@ -13,4 +14,6 @@ __all__ = [
     "ReviewLog",
     "User",
     "Word",
+    "WordList",
+    "WordListItem",
 ]

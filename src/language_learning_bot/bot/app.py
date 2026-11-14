@@ -8,6 +8,7 @@ from language_learning_bot.bot.handlers import (
     add_word,
     bundle,
     info,
+    lists,
     missing,
     reminders,
     review,
@@ -92,10 +93,12 @@ def build_application() -> Application:
     application.add_handlers(review.handlers)
     application.add_handlers(stats.handlers)
     application.add_handlers(words.handlers)
+    application.add_handlers(lists.handlers)
     application.add_handlers(reminders.handlers)
     application.add_handlers(missing.handlers)
-    # Text routing, most specific first: a typed time zone, a saved-word edit, a quiz answer;
-    # anything else falls through to the add-word flow
+    # Text routing, most specific first: a list's name or words, a typed time zone, a saved-word edit,
+    # a quiz answer; anything else falls through to the add-word flow
+    application.add_handlers(lists.text_handlers, group=lists.TEXT_HANDLER_GROUP)
     application.add_handlers(reminders.text_handlers, group=reminders.TEXT_HANDLER_GROUP)
     application.add_handlers(words.text_handlers, group=words.TEXT_HANDLER_GROUP)
     application.add_handlers(review.text_handlers, group=review.TEXT_HANDLER_GROUP)

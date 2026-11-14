@@ -10,6 +10,7 @@ from language_learning_bot.bot.handlers import bundle
 from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.word_lists import WordListRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.bundles import BundleResponse, build_bundle, bundle_size
 from language_learning_bot.services.cards.generator import CardGenerationError
@@ -181,7 +182,22 @@ async def test_preview_then_add_new_words(sessionmaker):
     message = await tap(context, bundle.ADD, bundle_id)
 
     assert await lemmas(sessionmaker) == ["bro", "chill", "lit"]
-    assert "Added 2 words · 3 in your list" in message.edit_text.await_args.args[0]
+    result = message.edit_text.await_args.args[0]
+    assert "Added 2 words · 3 in your list" in result
+    # The topic is a list now, with the word saved before too
+    assert "The list «Сленг» has 3 words now" in result
+    async with sessionmaker() as session:
+        user = await UserRepository(session).get_by_telegram_id(TELEGRAM_ID)
+        repo = WordListRepository(session)
+        [(slang, count)] = await repo.with_counts(user.id, "en")
+        assert (slang.name, count) == ("Сленг", 3)
+        assert [word.lemma for word in await repo.words(slang.id)] == ["lit", "bro", "chill"]
+
+    # The same topic again gets a list of its own
+    await run_command(context)
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+    message = await tap(context, bundle.ADD, bundle_id)
+    assert "The list «Сленг (2)» has 3 words now" in message.edit_text.await_args.args[0]
 
 
 async def test_untick_words_to_leave_them_out(sessionmaker):

@@ -34,8 +34,10 @@ def plan_round(
     language: LanguageProfile,
     rng: random.Random,
     size: int = ROUND_SIZE,
+    word_ids: set[int] | None = None,
 ) -> list[tuple[ReviewCard, QuizMode]]:
     """Up to `size` (card, quiz mode) pairs, one per word, in random order.
+    `word_ids`: only ask these words (a list); multiple choice still takes wrong answers from all of them.
 
     Fill the gap, typing, forms and dictation ask for the target-language word, so they use recall cards;
     multiple choice picks a random direction. Raises NotEnoughWords.
@@ -45,6 +47,8 @@ def plan_round(
 
     items = []
     for word in words.values():
+        if word_ids is not None and word.id not in word_ids:
+            continue
         modes = _possible_modes(word, language, enough_for_choice)
         if mode is PracticeMode.MIXED:
             # Dictation needs headphones or a quiet room, so it's only asked for by name

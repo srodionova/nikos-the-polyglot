@@ -1,7 +1,10 @@
 """/bundle <topic>: add a list of words for a topic in one go, after a preview.
 
-The preview is a checklist (shared with /suggest): ✅/⬜ before every new word, all ticked at
-first, and number keys to untick the ones the learner doesn't want before adding the rest.
+The preview is a checklist (shared with /suggest and /lists): ✅/⬜ before every new word, all
+ticked at first, and number keys to untick the ones the learner doesn't want before adding the rest.
+
+A topic bundle also becomes a list (/lists) named after it, with the added words and the ones
+already saved, so it can be reviewed on its own.
 """
 
 import asyncio
@@ -23,6 +26,7 @@ from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.word_lists import WordListRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.bundles import MAX_SIZE, Bundle, BundleSource, build_bundle, bundle_size
 from language_learning_bot.services.cards.generator import CardGenerationError
@@ -57,6 +61,7 @@ class Row:
     headword: str
     translation: str
     index: int | None  # among the new cards; None if already saved
+    card: CardData
 
 
 @dataclass
@@ -69,6 +74,13 @@ class PendingBundle:
     # The preview's messages, the last one with the keyboard, and the text each shows now
     messages: list[tuple[int, int]] = field(default_factory=list)  # (chat id, message id)
     shown: list[str] = field(default_factory=list)
+    # Where the words go besides the vocabulary: an existing list, or a new one of this name
+    list_id: int | None = None
+    new_list_name: str | None = None
+
+    @property
+    def fills_list(self) -> bool:
+        return self.list_id is not None or self.new_list_name is not None
 
 
 async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -114,7 +126,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     new_cards = await unsaved_cards(user, bundle.cards)
-    await show_preview(status, context, language, bundle, new_cards)
+    await show_preview(status, context, language, bundle, new_cards, new_list_name=bundle.title)
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -145,7 +157,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _update_preview(query, context, bundle_id, pending)
         return
 
-    if action == ADD and not pending.selected:
+    # With no new words at all, Add only fills the list with the saved ones
+    if action == ADD and not pending.selected and pending.cards:
         await query.answer(t("bundle.pick_some"), show_alert=True)
         return
 
@@ -161,12 +174,40 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     user = await _load_user(query.from_user.id)
     chosen = [card for index, card in enumerate(pending.cards) if index in pending.selected]
     added, total = await _add_all(user, chosen)
-    result = t("bundle.added_one", total=total) if added == 1 else t("bundle.added_many", count=added, total=total)
-    await query.edit_message_text(
-        f"{text}\n\n<i>{result}</i>\n"
-        f"<i>{t('bundle.daily_limit', per_day=settings.new_cards_per_day)}</i>",
-        parse_mode=ParseMode.HTML,
-    )
+    lines = [text, ""]
+    if chosen:
+        lines.append(f"<i>{t('bundle.added_one', total=total) if added == 1 else t('bundle.added_many', count=added, total=total)}</i>")
+    if pending.fills_list:
+        lines.append(f"<i>{await _fill_list(user, pending, chosen)}</i>")
+    elif added:
+        lines.append(f"<i>{t('bundle.daily_limit', per_day=settings.new_cards_per_day)}</i>")
+    await query.edit_message_text("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+async def _fill_list(user: User, pending: PendingBundle, chosen: list[CardData]) -> str:
+    """Put the chosen new words and the ones saved already in the list; the line saying so."""
+
+    chosen_keys = {(card.lemma, card.part_of_speech) for card in chosen}
+    # In the order of the preview
+    keys = [
+        (row.card.lemma, row.card.part_of_speech) for row in pending.rows
+        if row.index is None or (row.card.lemma, row.card.part_of_speech) in chosen_keys
+    ]
+    async with SessionLocal() as session:
+        words = WordRepository(session)
+        word_ids = [
+            word.id for lemma, part_of_speech in keys
+            if (word := await words.find(user.id, user.study_language, lemma, part_of_speech)) is not None
+        ]
+        lists = WordListRepository(session)
+        word_list = await lists.get(pending.list_id, user.id) if pending.list_id is not None else None
+        if word_list is None:
+            # A new list, or the one being filled was deleted meanwhile
+            name = pending.new_list_name or pending.title
+            word_list = await lists.create_with_free_name(user.id, user.study_language, name)
+        await lists.add_words(word_list.id, word_ids)
+        count = len(await lists.word_ids(word_list.id))
+    return t("lists.filled", name=escape(word_list.name), count=count)
 
 
 async def show_preview(
@@ -175,8 +216,11 @@ async def show_preview(
     language: LanguageProfile,
     bundle: Bundle,
     new_cards: list[CardData],
+    list_id: int | None = None,
+    new_list_name: str | None = None,
 ) -> None:
-    """A checklist of the bundle's words: new ones ticked, with number keys to untick them."""
+    """A checklist of the bundle's words: new ones ticked, with number keys to untick them.
+    With `list_id` or `new_list_name`, adding also puts the words (new and saved) in that list."""
 
     new_keys = {(card.lemma, card.part_of_speech) for card in new_cards}
     # Saved new cards in preview order; the dictionary may give the same word twice
@@ -187,12 +231,14 @@ async def show_preview(
         index = None
         if (card.lemma, card.part_of_speech) in new_keys:
             index, new_count = new_count, new_count + 1
-        rows.append(Row(language.headword(card), card.translation, index))
-    pending = PendingBundle(bundle.title, rows, cards, selected=set(range(len(cards))))
+        rows.append(Row(language.headword(card), card.translation, index, card))
+    pending = PendingBundle(
+        bundle.title, rows, cards, selected=set(range(len(cards))), list_id=list_id, new_list_name=new_list_name,
+    )
 
-    chunks = _split(_preview_lines(pending))
+    chunks = split_lines(_preview_lines(pending))
     keyboard = None
-    if cards:
+    if cards or pending.fills_list:
         bundle_id = uuid.uuid4().hex[:8]
         all_pending = context.user_data.setdefault(BUNDLES_KEY, {})
         all_pending[bundle_id] = pending
@@ -232,6 +278,12 @@ def _preview_lines(pending: PendingBundle) -> list[str]:
     return lines
 
 
+def _add_label(pending: PendingBundle) -> str:
+    if not pending.cards:
+        return t("button.save_list") if pending.list_id is None else t("button.add_to_list")
+    return t("button.add_selected", count=len(pending.selected))
+
+
 async def _update_preview(
     query: CallbackQuery,
     context: ContextTypes.DEFAULT_TYPE,
@@ -241,7 +293,7 @@ async def _update_preview(
     """Redraw the ticks in whichever parts of the preview changed, and the keyboard."""
 
     # ✅ and ⬜ are the same length, so the parts split where they did before
-    chunks = _split(_preview_lines(pending))
+    chunks = split_lines(_preview_lines(pending))
     for (chat_id, message_id), old, new in zip(pending.messages[:-1], pending.shown, chunks):
         if new != old:
             await context.bot.edit_message_text(new, chat_id=chat_id, message_id=message_id, parse_mode=ParseMode.HTML)
@@ -262,7 +314,7 @@ def _keyboard(bundle_id: str, pending: PendingBundle) -> InlineKeyboardMarkup:
         return InlineKeyboardButton(text, callback_data=data)
 
     new_rows = [(number, row) for number, row in enumerate(pending.rows, start=1) if row.index is not None]
-    pages = (len(new_rows) + PAGE_SIZE - 1) // PAGE_SIZE
+    pages = max(1, (len(new_rows) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(max(pending.page, 0), pages - 1)
     shown = new_rows[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
@@ -278,7 +330,7 @@ def _keyboard(bundle_id: str, pending: PendingBundle) -> InlineKeyboardMarkup:
     if len(pending.cards) > 1:
         rows.append([button(t("button.select_all"), ALL), button(t("button.select_none"), NONE)])
     rows.append([
-        button(t("button.add_selected", count=len(pending.selected)), ADD),
+        button(_add_label(pending), ADD),
         button(t("button.cancel_bundle"), CANCEL),
     ])
     return InlineKeyboardMarkup(rows)
@@ -290,7 +342,7 @@ def _parse(data: str) -> tuple[str, str, int | None]:
     return action, bundle_id, int(rest[0]) if rest else None
 
 
-def _split(lines: list[str]) -> list[str]:
+def split_lines(lines: list[str]) -> list[str]:
     """Join lines into messages that fit Telegram's limit."""
     chunks = [""]
     for line in lines:

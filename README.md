@@ -18,21 +18,25 @@ To let learners use the bot in another language, copy `src/language_learning_bot
    DATABASE_URL=sqlite+aiosqlite:///bot.db
 
    # Optional (defaults shown)
-   CARD_SOURCE=dictionary   # or "agent" to generate cards with Claude
-   AGENT_FALLBACK=true      # dictionary mode: offer Claude for words the dictionary lacks
+   CARD_SOURCE=dictionary   # or "agent" to generate cards with Codex
+   AGENT_FALLBACK=true      # dictionary mode: offer AI for words the dictionary lacks
    DICTIONARY_DIR=data
    NEW_CARDS_PER_DAY=20     # new cards introduced per day (UTC)
    REVIEW_SESSION_SIZE=50   # answers in one /review session
-   HOOK_MODEL=claude-sonnet-5-5  # writes each word's emoji and memory hook
+   HOOK_MODEL=gpt-6-luna  # writes each word's emoji and memory hook
    LEARN_AHEAD_MINUTES=20   # show cards in 1-10 min learning steps early
-   CARD_MODEL=claude-opus-5-5   # agent mode only
-   CARD_EFFORT=medium
+   CARD_MODEL=gpt-6-luna  # AI card generation, including dictionary fallback
+   CARD_EFFORT=low
    CARD_TIMEOUT_SECONDS=120
    ```
 
-   By default cards come from an offline dictionary built from Wiktionary; for words it doesn't have,
-   the bot offers to ask Claude. With `CARD_SOURCE=agent` they're generated with the Claude Agent SDK,
-   which uses your Claude Code login (or `ANTHROPIC_API_KEY` if set). `/bundle` always uses Claude.
+   By default cards come from an offline dictionary built from Wiktionary. The bot offers Codex
+   for missing words. With `CARD_SOURCE=agent`, Codex generates every card.
+
+   The bot looks for `codex` on PATH, then in the ChatGPT app in `/Applications` on macOS. If you
+   installed the [Codex CLI](https://learn.chatgpt.com/docs/cli) elsewhere, set `CODEX_EXECUTABLE`
+   in `.env` to its absolute path. Sign in with ChatGPT as the same user who runs the bot.
+   AI features count toward that account's Codex usage limits.
 
 3. Build the offline dictionary for each language you want to study:
 
@@ -63,7 +67,7 @@ Pending database migrations are applied automatically on startup.
 | `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…) and 🎧 Dictation; doesn't change the schedule |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
 | `/suggest` | Words for a CEFR level you pick (A1–C2), previewed like a bundle |
-| `/list [search]` | Browse, search (🔎 button, any form or translation), edit and delete your words |
+| `/vocabulary [search]` | Browse, search (🔎 button, any form or translation), edit and delete your words |
 | `/stats` | Progress: word stages, due cards, accuracy, streak |
 | `/missing` | Words the offline dictionary didn't have, kept to describe later (e.g. with the agent) |
 | `/reminders` | Daily reminder time and your time zone |
@@ -96,7 +100,7 @@ src/language_learning_bot/
 ├── models/              # SQLAlchemy models
 ├── repositories/        # DB access per model
 └── services/
-    ├── cards/           # card model + Claude Agent SDK generator
+    ├── cards/           # card model + Codex CLI generator
     └── dictionary/      # offline Wiktionary dictionary: importer, SQLite store, generator
 ```
 

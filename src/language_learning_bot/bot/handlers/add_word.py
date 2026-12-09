@@ -56,6 +56,13 @@ MAX_DRAFTS = 30
 
 
 @dataclass
+class FailedGeneration:
+    generator_key: str
+    previous: CardData | None
+    feedback: str | None
+
+
+@dataclass
 class Draft:
     """Unsaved candidate cards for one input. Lives in memory only; lost on bot restart."""
 
@@ -66,8 +73,11 @@ class Draft:
     notice: str | None = None
     # Positions already in the user's list: they can be viewed but not saved again
     saved: set[int] = field(default_factory=set)
-    # Which generator made the cards (bot_data key): decides Regenerate / "Ask Claude to change"
+    # Which generator made the cards (bot_data key): decides Regenerate / "Ask AI to change"
     generator_key: str = GENERATOR_KEY
+    failure: FailedGeneration | None = None
+    without_ai: bool = False
+    missing_recorded: bool = False
 
     @property
     def card(self) -> CardData:
@@ -136,7 +146,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     draft: Draft | None = _drafts(context).get(draft_id)
 
     if draft is None:
-        await query.edit_message_reply_markup(reply_markup=None)
         await query.message.reply_text(t("add.expired"))
         return
 
@@ -144,6 +153,30 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         user = await UserRepository(session).get_by_telegram_id(query.from_user.id)
 
     language = STUDY_LANGUAGES[user.study_language]
+
+    if draft.failure is not None:
+        if action not in (kb.RETRY_GENERATION, kb.CONTINUE_WITHOUT_AI):
+            return
+        # Claim the recovery action before awaiting Telegram or the generator.
+        if _drafts(context).get(draft_id) is not draft:
+            return
+        failure, draft.failure = draft.failure, None
+        if action == kb.RETRY_GENERATION:
+            await query.edit_message_text(t("add.retrying", text=draft.text))
+            await _generate_preview(
+                query.message, context, user, draft.text, draft_id=draft_id,
+                previous=failure.previous, feedback=failure.feedback, generator_key=failure.generator_key,
+            )
+        elif draft.candidates:
+            draft.without_ai = True
+            await _show_preview(query.message, context, user, draft_id, draft)
+        else:
+            _drafts(context).pop(draft_id, None)
+            if not draft.missing_recorded:
+                async with SessionLocal() as session:
+                    await MissingWordRepository(session).record(user.id, language.code, draft.text)
+            await query.edit_message_text(t("add.skipped", text=escape(draft.text)), parse_mode=ParseMode.HTML)
+        return
 
     match action:
         case kb.SAVE:
@@ -182,7 +215,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 reply_markup=kb.edit_menu_keyboard(
                     draft_id,
                     language.editable_fields(draft.card),
-                    can_describe_change=_generator(context, draft.generator_key).supports_feedback,
+                    can_describe_change=not draft.without_ai and _generator(context, draft.generator_key).supports_feedback,
                 ),
             )
 
@@ -233,7 +266,7 @@ async def _apply_edit(
     editing: tuple[str, int, str | None],
     text: str,
 ) -> None:
-    """Handle the message sent after picking a field (or "Ask Claude to change…")."""
+    """Handle the message sent after picking a field (or "Ask AI to change…")."""
 
     draft_id, prompt_message_id, field_key = editing
     message = update.message
@@ -309,7 +342,9 @@ async def _generate_preview(
             if context.bot_data.get(FALLBACK_KEY) is not None:
                 # Offer the fallback; the pending draft remembers the text for the button
                 draft_id = draft_id or uuid.uuid4().hex[:8]
-                _store_draft(context, draft_id, Draft(text=text, candidates=[], generator_key=FALLBACK_KEY))
+                _store_draft(context, draft_id, Draft(
+                    text=text, candidates=[], generator_key=FALLBACK_KEY, missing_recorded=True,
+                ))
                 reply += "\n" + t("add.ask_ai_now")
                 keyboard = kb.not_found_keyboard(draft_id)
 
@@ -317,7 +352,14 @@ async def _generate_preview(
         return
     except CardGenerationError:
         logger.exception("Card generation failed for %r", text)
-        await status.edit_text(t("add.failed"))
+        draft = _drafts(context).pop(draft_id, None) if draft_id is not None else None
+        if draft is None:
+            draft = Draft(text=text, candidates=[], generator_key=generator_key)
+        draft.failure = FailedGeneration(generator_key, previous, feedback)
+        # Give each failure fresh buttons so taps from an earlier attempt expire.
+        failure_id = uuid.uuid4().hex[:8]
+        _store_draft(context, failure_id, draft)
+        await status.edit_text(t("add.failed"), reply_markup=kb.generation_failed_keyboard(failure_id))
         return
 
     # Described now (dictionary rebuilt, or the agent did it): no longer missing
@@ -365,10 +407,13 @@ async def _show_preview(
         position=draft.position,
         total=len(draft.candidates),
         can_save=not already_saved,
-        can_regenerate=_generator(context, draft.generator_key).supports_regenerate,
+        can_regenerate=not draft.without_ai and _generator(context, draft.generator_key).supports_regenerate,
         # Any dictionary card may be the wrong word (a typo guess, or an accentless spelling
         # that matches another word); the AI can look up exactly what was typed
-        can_ask_agent=draft.generator_key == GENERATOR_KEY and context.bot_data.get(FALLBACK_KEY) is not None,
+        can_ask_agent=(
+            not draft.without_ai and draft.generator_key == GENERATOR_KEY
+            and context.bot_data.get(FALLBACK_KEY) is not None
+        ),
     )
     if keyboard is None:
         # Nothing left to do with this draft

@@ -10,7 +10,7 @@ class Settings:
     bot_token: str = os.getenv("BOT_TOKEN", "")
     database_url: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///bot.db")
 
-    # Where cards come from: "dictionary" (offline Wiktionary data) or "agent" (Claude Agent SDK)
+    # Where cards come from: "dictionary" (offline Wiktionary data) or "agent" (Codex CLI)
     card_source: str = os.getenv("CARD_SOURCE", "dictionary")
     dictionary_dir: str = os.getenv("DICTIONARY_DIR", "data")
     # With CARD_SOURCE=dictionary: offer to describe words the dictionary lacks with the agent
@@ -25,13 +25,14 @@ class Settings:
     # Answers in one /review session; if more words are due, the bot offers another batch
     review_session_size: int = int(os.getenv("REVIEW_SESSION_SIZE", "50"))
 
-    # Card generation with the Claude Agent SDK (CARD_SOURCE=agent)
-    card_model: str = os.getenv("CARD_MODEL", "claude-opus-5-5")
-    card_effort: str = os.getenv("CARD_EFFORT", "medium")
+    # Card generation with the Codex CLI (CARD_SOURCE=agent)
+    codex_executable: str = os.getenv("CODEX_EXECUTABLE", "")
+    card_model: str = os.getenv("CARD_MODEL", "gpt-6-luna")
+    card_effort: str = os.getenv("CARD_EFFORT", "low")
     card_timeout_seconds: float = float(os.getenv("CARD_TIMEOUT_SECONDS", "120"))
 
     # Memory hooks (emoji and association) for the review answer; needs the AI
-    hook_model: str = os.getenv("HOOK_MODEL", "claude-sonnet-5-5")
+    hook_model: str = os.getenv("HOOK_MODEL", "gpt-6-luna")
     hook_effort: str = os.getenv("HOOK_EFFORT", "low")
 
 

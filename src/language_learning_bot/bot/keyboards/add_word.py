@@ -13,8 +13,10 @@ EDIT_FIELD = "field"     # edit one field; arg: field key
 EDIT_FEEDBACK = "ask"    # describe a change for the generator (agent mode)
 DISCARD = "discard"
 CANCEL_EDIT = "keep"
-ASK_AGENT = "ai"          # not found in the dictionary: describe it with Claude
+ASK_AGENT = "ai"          # not found in the dictionary: describe it with AI
 SKIP_AGENT = "noai"       # not found: leave it in /missing
+RETRY_GENERATION = "retry"
+CONTINUE_WITHOUT_AI = "offline"
 
 
 def callback(action: str, draft_id: str, arg: str | None = None) -> str:
@@ -90,6 +92,13 @@ def not_found_keyboard(draft_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
         InlineKeyboardButton(t("button.ask_ai"), callback_data=callback(ASK_AGENT, draft_id)),
         InlineKeyboardButton(t("button.skip"), callback_data=callback(SKIP_AGENT, draft_id)),
+    ]])
+
+
+def generation_failed_keyboard(draft_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(t("button.try_again"), callback_data=callback(RETRY_GENERATION, draft_id)),
+        InlineKeyboardButton(t("button.continue_without_ai"), callback_data=callback(CONTINUE_WITHOUT_AI, draft_id)),
     ]])
 
 

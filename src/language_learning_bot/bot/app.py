@@ -24,7 +24,7 @@ from language_learning_bot.i18n import set_language, t
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.bundles import AgentBundleSource
-from language_learning_bot.services.cards.generator import AgentSdkCardGenerator, CardGenerator
+from language_learning_bot.services.cards.generator import CodexCardGenerator, CardGenerator
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 from language_learning_bot.services.dictionary.importer import (
     dictionary_path,
@@ -72,7 +72,7 @@ def build_application() -> Application:
 
     application.bot_data[add_word.GENERATOR_KEY] = _card_generator()
     use_fallback = settings.card_source == "dictionary" and settings.agent_fallback
-    application.bot_data[add_word.FALLBACK_KEY] = AgentSdkCardGenerator() if use_fallback else None
+    application.bot_data[add_word.FALLBACK_KEY] = CodexCardGenerator() if use_fallback else None
     # The AI picks a bundle's words, so bundles need it on in either card source mode
     use_ai = settings.card_source == "agent" or settings.agent_fallback
     application.bot_data[bundle.SOURCE_KEY] = AgentBundleSource() if use_ai else None
@@ -124,7 +124,7 @@ def build_application() -> Application:
 def _card_generator() -> CardGenerator:
     match settings.card_source:
         case "agent":
-            return AgentSdkCardGenerator()
+            return CodexCardGenerator()
 
         case "dictionary":
             dictionaries = {}

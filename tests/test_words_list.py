@@ -1,4 +1,4 @@
-"""/list: browse, search, open, edit, delete."""
+"""/vocabulary: browse, search, open, edit, delete."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock

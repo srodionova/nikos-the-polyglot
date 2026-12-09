@@ -1,4 +1,4 @@
-"""/list: browse, search, edit and delete saved words."""
+"""/vocabulary: browse, search, edit and delete saved words."""
 
 from html import escape
 
@@ -35,7 +35,7 @@ from language_learning_bot.services.stats import word_stage
 
 PAGE_SIZE = 10
 
-QUERY_KEY = "list_query"         # in user_data: current /list search, or None
+QUERY_KEY = "list_query"         # in user_data: current /vocabulary search, or None
 PAGE_KEY = "list_page"           # in user_data: page to return to
 EDITING_KEY = "editing_saved"    # in user_data: (word_id, field key, prompt message id)
 SEARCHING_KEY = "list_searching"  # in user_data: id of the "send a word" prompt message
@@ -324,7 +324,7 @@ async def _load_user(telegram_id: int) -> User | None:
 TEXT_HANDLER_GROUP = -2
 
 handlers = [
-    CommandHandler("list", list_command),
+    CommandHandler("vocabulary", list_command),
     CallbackQueryHandler(on_callback, pattern=f"^{kb.WORDS_PREFIX}"),
 ]
 

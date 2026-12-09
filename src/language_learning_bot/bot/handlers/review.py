@@ -259,7 +259,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     user = await _load_user(query.from_user.id)
 
     if not await _card_exists(user, card_id):
-        # The word was deleted (/list) while its card was on screen
+        # The word was deleted (/vocabulary) while its card was on screen
         review_session.challenge = None
         html, keyboard = await _next_screen(context, user, f"<i>{t('review.word_deleted')}</i>")
         await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)

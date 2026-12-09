@@ -1,22 +1,22 @@
-"""Card generation with the Claude Agent SDK."""
+"""Card generation with the Codex CLI."""
 
 import asyncio
-import logging
+import json
+import os
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from dataclasses import dataclass
 from typing import Protocol
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKError, ResultMessage, query
 from pydantic import BaseModel, ValidationError
 
 from language_learning_bot.config import settings
 from language_learning_bot.languages.base import LanguageProfile, NativeLanguage
 from language_learning_bot.services.cards.models import CardData
 
-logger = logging.getLogger(__name__)
-
-
 class CardGenerationError(Exception):
-    """Generation failed for a technical reason (CLI missing, timeout, bad output)."""
+    """Generation failed for a technical reason (CLI error, timeout, bad output)."""
 
 
 @dataclass
@@ -51,7 +51,7 @@ class CardGenerator(Protocol):
         """
 
 
-class AgentSdkCardGenerator:
+class CodexCardGenerator:
     supports_feedback = True
     supports_regenerate = True
     can_describe_unknown_words = True
@@ -98,53 +98,92 @@ async def ask_structured[T: BaseModel](
     timeout_seconds: float = settings.card_timeout_seconds,
     label: str = "response",
 ) -> T:
-    """One text-in/JSON-out call through the Claude Agent SDK. Raises CardGenerationError."""
-
-    options = ClaudeAgentOptions(
-        system_prompt=system_prompt,
-        model=model,
-        effort=effort,
-        # No built-in tools, and don't load CLAUDE.md or settings from the machine the bot runs on
-        tools=[],
-        setting_sources=[],
-        max_turns=3,
-        output_format={
-            "type": "json_schema",
-            "schema": response_model.model_json_schema(),
-        },
-    )
-
+    """Request and validate one structured response from Codex."""
     try:
         async with asyncio.timeout(timeout_seconds):
-            result = await _run(prompt, options)
+            output = await _run_codex(system_prompt, prompt, _strict_schema(response_model), model, effort)
+        return response_model.model_validate_json(output)
     except TimeoutError as error:
-        raise CardGenerationError(f"Claude took too long for the {label}") from error
-    except ClaudeSDKError as error:
-        raise CardGenerationError(f"Claude Agent SDK error: {error}") from error
-
-    if result.is_error or result.structured_output is None:
-        logger.error("Generation failed: subtype=%s errors=%s", result.subtype, result.errors)
-        raise CardGenerationError(f"Claude returned no {label} ({result.subtype})")
-
-    logger.info("Generated %s in %.1fs, cost $%.4f", label, result.duration_ms / 1000, result.total_cost_usd or 0)
-
-    try:
-        return response_model.model_validate(result.structured_output)
+        raise CardGenerationError(f"Codex took too long for the {label}") from error
+    except FileNotFoundError as error:
+        raise CardGenerationError(
+            "Codex CLI was not found. Set CODEX_EXECUTABLE to its absolute path or install it on PATH."
+        ) from error
+    except OSError as error:
+        raise CardGenerationError(f"Could not run Codex for the {label}: {error}") from error
     except ValidationError as error:
-        raise CardGenerationError(f"Claude returned the {label} in an unexpected shape") from error
+        raise CardGenerationError(f"Codex returned the {label} in an unexpected shape") from error
 
 
-async def _run(prompt: str, options: ClaudeAgentOptions) -> ResultMessage:
-    result = None
+def _strict_schema(response_model: type[BaseModel]) -> dict:
+    schema = response_model.model_json_schema()
+    pending = [schema]
+    while pending:
+        node = pending.pop()
+        node.pop("default", None)
+        if node.get("type") == "object":
+            properties = node.get("properties", {})
+            node["additionalProperties"] = False
+            node["required"] = list(properties)
+            pending.extend(properties.values())
+        pending.extend(node.get("$defs", {}).values())
+        pending.extend(node.get("anyOf", []))
+        if "items" in node:
+            pending.append(node["items"])
+    return schema
 
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, ResultMessage):
-            result = message
 
-    if result is None:
-        raise CardGenerationError("Claude Agent SDK finished without a result")
+async def _run_codex(system_prompt: str, prompt: str, schema: dict, model: str, effort: str) -> str:
+    executable = settings.codex_executable or shutil.which("codex")
+    if not executable:
+        bundled = Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        if not bundled.is_file() or not os.access(bundled, os.X_OK):
+            raise FileNotFoundError("codex")
+        executable = str(bundled)
+    # Resolve paths before changing the subprocess working directory.
+    executable = str(Path(executable).expanduser().absolute())
 
-    return result
+    # Start outside the bot project and inherit only what the CLI needs for its login and runtime.
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "CODEX_HOME", "USER", "SHELL", "TMPDIR", "LANG")
+           if name in os.environ}
+    instructions = f"{system_prompt}\n\nReturn only the requested structured result. Do not use tools."
+    with TemporaryDirectory(prefix="language-bot-codex-") as workdir:
+        schema_path = Path(workdir) / "schema.json"
+        schema_path.write_text(json.dumps(schema), encoding="utf-8")
+        process = await asyncio.create_subprocess_exec(
+            executable, "--ask-for-approval", "never", "exec",
+            "--ignore-user-config", "--ignore-rules", "--ephemeral",
+            "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
+            "--disable", "shell_tool", "--disable", "unified_exec",
+            "--disable", "hooks", "--disable", "shell_snapshot",
+            "-c", 'web_search="disabled"',
+            "-c", f"developer_instructions={json.dumps(instructions, ensure_ascii=False)}",
+            "-c", f"model_reasoning_effort={json.dumps(effort)}",
+            "--model", model, "--output-schema", str(schema_path), "-",
+            cwd=workdir,
+            env=env,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            output, diagnostics = await process.communicate(prompt.encode())
+        finally:
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                await process.communicate()
+        if process.returncode != 0:
+            # Codex echoes its input to stderr. Keep only its error lines.
+            errors = [
+                line for line in diagnostics.decode(errors="replace").splitlines()
+                if line.startswith(("ERROR:", "Error:"))
+            ]
+            detail = errors[-1] if errors else f"exit code {process.returncode}"
+            raise CardGenerationError(f"Codex failed: {detail}")
+    return output.decode(encoding="utf-8", errors="replace")
 
 
 def _build_prompt(

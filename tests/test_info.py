@@ -11,7 +11,7 @@ GREEK = STUDY_LANGUAGES["el"]
 def test_info_lists_every_command(code, ui):
     text = info_text(STUDY_LANGUAGES[code], ask_ai=True, ui=ui)
 
-    for command in ["/bundle", "/suggest", "/review", "/practice", "/list", "/stats", "/missing", "/reminders", "/settings"]:
+    for command in ["/bundle", "/suggest", "/review", "/practice", "/vocabulary", "/stats", "/missing", "/reminders", "/settings"]:
         assert command in text
     assert len(text) < 4096  # Telegram's message limit
 

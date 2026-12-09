@@ -273,7 +273,7 @@ exact text of the word as it appears in the sentence.
             case PartOfSpeech.NOUN:
                 parts = [(forms.get("genitive_singular"), t("form.gen_abbr")), (forms.get("nominative_plural"), t("form.pl_abbr"))]
             case PartOfSpeech.ADJECTIVE:
-                # Just the three genders: the full table lives in the dictionary view (/list)
+                # Just the three genders: the full table lives in the dictionary view (/vocabulary)
                 parts = [((forms.get(gender) or {}).get("nom_sg"), t(f"gender.{gender}")) for gender in _GENDERS]
             case _:
                 parts = []

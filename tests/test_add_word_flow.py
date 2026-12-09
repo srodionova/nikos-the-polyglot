@@ -13,7 +13,7 @@ from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.missing_words import MissingWordRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
-from language_learning_bot.services.cards.generator import Lookup
+from language_learning_bot.services.cards.generator import CardGenerationError, Lookup
 from language_learning_bot.services.cards.models import CardData
 
 TELEGRAM_ID = 1001
@@ -308,7 +308,7 @@ async def test_agent_edit_regenerates_with_feedback(sessionmaker):
     assert "🔄 Regenerate" in button_labels(status)
 
     menu = await tap(context, kb.EDIT, draft_id)
-    assert "💬 Ask Claude to change…" in button_labels(menu)
+    assert "💬 Ask AI to change…" in button_labels(menu)
 
     prompt = await tap(context, kb.EDIT_FEEDBACK, draft_id)
     assert "What should I change?" in last_text(prompt)
@@ -406,7 +406,7 @@ async def test_typo_shows_closest_match_with_notice_not_saved(sessionmaker, cont
 
 # --- agent fallback -------------------------------------------------------------------------
 
-async def test_not_found_offers_claude_and_skip(sessionmaker):
+async def test_not_found_offers_ai_and_skip(sessionmaker):
     context = make_context(fallback=FakeAgent())
 
     status, draft_id = await send_word(context, "κουκουλοφόρος")
@@ -416,7 +416,7 @@ async def test_not_found_offers_claude_and_skip(sessionmaker):
     assert context.bot_data[add_word.FALLBACK_KEY].calls == []  # nothing asked until the user taps
 
 
-async def test_ask_claude_builds_card_and_clears_missing(sessionmaker):
+async def test_ask_ai_builds_card_and_clears_missing(sessionmaker):
     agent = FakeAgent()
     context = make_context(fallback=agent)
     _, draft_id = await send_word(context, "κουκουλοφόρος")
@@ -426,12 +426,12 @@ async def test_ask_claude_builds_card_and_clears_missing(sessionmaker):
 
     assert "<b>κουκουλοφόρος</b>" in last_text(message)
     assert [call["text"] for call in agent.calls] == ["κουκουλοφόρος"]
-    # Claude's card gets Claude's extras
+    # An AI-generated card gets AI-generated extras
     assert "🔄 Regenerate" in button_labels(message)
     assert await missing_words(sessionmaker) == []
 
     menu = await tap(context, kb.EDIT, draft_id)
-    assert "💬 Ask Claude to change…" in button_labels(menu)
+    assert "💬 Ask AI to change…" in button_labels(menu)
 
     await tap(context, kb.SAVE, draft_id)
     async with sessionmaker() as session:
@@ -451,7 +451,46 @@ async def test_skip_keeps_word_in_missing(sessionmaker):
     assert await missing_words(sessionmaker) == [("κουκουλοφόρος", 1)]
 
 
-async def test_claude_does_not_know_either(sessionmaker):
+async def test_failed_ai_edit_can_retry_the_same_feedback(sessionmaker):
+    context = make_context(agent=True)
+    _, draft_id = await send_word(context)
+    await tap(context, kb.EDIT_FEEDBACK, draft_id)
+    generator = context.bot_data[add_word.GENERATOR_KEY]
+    generator.generate = AsyncMock(side_effect=[CardGenerationError(), Lookup([GRAFO])])
+
+    status, failed_id = await send_word(context, "add 'to text'")
+
+    assert button_labels(status) == ["🔄 Try again", "Continue without AI"]
+    message = await tap(context, kb.RETRY_GENERATION, failed_id)
+    assert "<b>γράφω</b>" in last_text(message)
+    assert generator.generate.await_count == 2
+    first, second = generator.generate.await_args_list
+    assert first == second
+    assert second.kwargs == {"previous": GRAFO, "feedback": "add 'to text'"}
+
+
+@pytest.mark.parametrize("text, has_preview", [("γραφο", True), ("κουκουλοφόρος", False)])
+async def test_failed_ai_fallback_can_continue_without_ai(sessionmaker, text, has_preview):
+    agent = FakeAgent()
+    agent.generate = AsyncMock(side_effect=CardGenerationError())
+    context = make_context(fallback=agent)
+    _, draft_id = await send_word(context, text)
+    await tap(context, kb.ASK_AGENT, draft_id)
+    failed_id = next(reversed(context.user_data[add_word.DRAFTS_KEY]))
+
+    message = await tap(context, kb.CONTINUE_WITHOUT_AI, failed_id)
+
+    agent.generate.assert_awaited_once()
+    if has_preview:
+        assert "<b>γράφω</b>" in last_text(message)
+        assert "🤖 Ask AI" not in button_labels(message)
+        assert await missing_words(sessionmaker) == []
+    else:
+        assert "kept in /missing" in last_text(message)
+        assert await missing_words(sessionmaker) == [(text, 1)]
+
+
+async def test_ai_does_not_know_either(sessionmaker):
     context = make_context(fallback=FakeAgent())
     _, draft_id = await send_word(context, "xyz")
 

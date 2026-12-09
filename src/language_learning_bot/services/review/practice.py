@@ -15,6 +15,7 @@ from language_learning_bot.services.review.modes import MULTIPLE_CHOICE_OPTIONS,
 
 ROUND_SIZE = 10
 SPELLING_MODES = {QuizMode.SPELLING, QuizMode.SPELLING_HARD}
+GENERATED_MODES = {QuizMode.COLLOCATION, QuizMode.DEFINITION}
 SPELLING_ALPHABETS = {"el": "αβγδεζηθικλμνξοπρστυφχψω", "en": ascii_lowercase}
 
 
@@ -27,6 +28,11 @@ class PracticeMode(StrEnum):
     DICTATION = "dictation"
     SPELLING = "spelling"
     SPELLING_HARD = "spelling_hard"
+    COLLOCATION = "collocation"
+    DEFINITION = "definition"
+    TIME = "time"
+    ORDINALS = "ordinals"
+    CUSTOM_ORDINAL = "custom_ordinal"
 
 
 def spelling_word(lemma: str) -> str | None:
@@ -89,6 +95,8 @@ def plan_round(
         requested = _QUIZ_MODES.get(mode)
         if requested in SPELLING_MODES:
             modes = [requested] if spelling_word(word.lemma) else []
+        elif requested in GENERATED_MODES:
+            modes = [requested]
         elif mode is PracticeMode.MIXED:
             # Dictation needs headphones or a quiet room, so it's only asked for by name
             modes = [m for m in _possible_modes(word, language, enough_for_choice) if m != QuizMode.DICTATION]
@@ -119,6 +127,8 @@ _QUIZ_MODES = {
     PracticeMode.DICTATION: QuizMode.DICTATION,
     PracticeMode.SPELLING: QuizMode.SPELLING,
     PracticeMode.SPELLING_HARD: QuizMode.SPELLING_HARD,
+    PracticeMode.COLLOCATION: QuizMode.COLLOCATION,
+    PracticeMode.DEFINITION: QuizMode.DEFINITION,
 }
 
 _NOT_ENOUGH = {
@@ -130,6 +140,8 @@ _NOT_ENOUGH = {
     PracticeMode.DICTATION: "practice.add_words_first",
     PracticeMode.SPELLING: "practice.needs_spelling_words",
     PracticeMode.SPELLING_HARD: "practice.needs_spelling_words",
+    PracticeMode.COLLOCATION: "practice.add_words_first",
+    PracticeMode.DEFINITION: "practice.add_words_first",
 }
 
 

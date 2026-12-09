@@ -41,6 +41,8 @@ class QuizMode(StrEnum):
     DICTATION = "dictation"  # practice only: type the word you hear
     SPELLING = "spelling"
     SPELLING_HARD = "spelling_hard"
+    COLLOCATION = "collocation"
+    DEFINITION = "definition"
 
 
 class Confidence(IntEnum):

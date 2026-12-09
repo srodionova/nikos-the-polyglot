@@ -45,8 +45,19 @@ from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.word_lists import WordListRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services import audio, memory_hooks
+from language_learning_bot.services.cards.generator import CardGenerationError
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review import scheduler
+from language_learning_bot.services.review.clues import Clue, generate_clues
+from language_learning_bot.services.review.drills import (
+    BUILTIN_ORDINAL_LIMIT,
+    MAX_ORDINAL_DIGITS,
+    DrillQuestion,
+    large_ordinal_question,
+    ordinal_question,
+    ordinal_round,
+    time_round,
+)
 from language_learning_bot.services.review.grading import Verdict, grade
 from language_learning_bot.services.review.modes import (
     MULTIPLE_CHOICE_OPTIONS,
@@ -55,6 +66,7 @@ from language_learning_bot.services.review.modes import (
     short_translation,
 )
 from language_learning_bot.services.review.practice import (
+    GENERATED_MODES,
     SPELLING_MODES,
     NotEnoughWords,
     PracticeMode,
@@ -68,9 +80,10 @@ logger = logging.getLogger(__name__)
 
 SESSION_KEY = "review_session"  # in user_data
 
-TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM, QuizMode.DICTATION}
+TYPED_MODES = {QuizMode.TYPING, QuizMode.FILL_GAP, QuizMode.FORM, QuizMode.DICTATION, QuizMode.DEFINITION}
 
 _random = random.Random()
+DRILL_BUILDERS = {PracticeMode.TIME: time_round, PracticeMode.ORDINALS: ordinal_round}
 
 
 class Phase(Enum):
@@ -93,12 +106,13 @@ class Challenge:
     lemma: str | None = None                          # fill the gap: the dictionary form
     skip_rating: fsrs.Rating | None = None            # flashcard: what "Skip" counts as
     confidence: Confidence | None = None              # flashcard: how sure the learner felt
-    translation: str | None = None                    # dictation: shown after a right answer
+    translation: str | None = None                    # dictation / definition: shown after a right answer
     hints: tuple[str, ...] = ()
     hints_used: int = 0
     unhinted_html: str | None = None
     spelling: SpellingPuzzle | None = None
     spelling_header: str = ""
+    drill_solution: str | None = None
 
 
 @dataclass
@@ -108,6 +122,8 @@ class Practice:
     items: list[tuple[int, QuizMode]]  # (review card id, quiz mode), asked in order
     total: int
     correct: int = 0
+    clues: dict[int, Clue] = field(default_factory=dict)
+    drill: list[DrillQuestion] | None = None
 
 
 @dataclass
@@ -124,6 +140,7 @@ class ReviewSession:
     message_id: int | None = None
     # The voice message for the current card; deleted on moving on, since the session message stays above it
     voice_message_id: int | None = None
+    custom_ordinal: bool = False
 
 
 async def review_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -164,14 +181,10 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     async with SessionLocal() as session:
         word_count = await WordRepository(session).count(user.id, user.study_language)
-    if word_count == 0:
-        await update.message.reply_text(t("common.empty_list"))
-        return
-
     await update.message.reply_text(
         t("practice.menu"),
         parse_mode=ParseMode.HTML,
-        reply_markup=kb.practice_menu_keyboard(),
+        reply_markup=kb.practice_menu_keyboard(has_words=bool(word_count)),
     )
 
 
@@ -180,6 +193,31 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     mode, list_id = kb.parse_practice_callback(query.data)
     user = await _load_user(query.from_user.id)
     language = STUDY_LANGUAGES[user.study_language]
+
+    if mode is PracticeMode.CUSTOM_ORDINAL:
+        await query.answer()
+        await _end_previous_session(context)
+        context.user_data[SESSION_KEY] = ReviewSession(
+            chat_id=query.message.chat_id, message_id=query.message.message_id, custom_ordinal=True,
+        )
+        await query.edit_message_text(
+            t("practice.ordinal_input", digits=MAX_ORDINAL_DIGITS), reply_markup=kb.stop_keyboard(),
+        )
+        return
+
+    if mode in DRILL_BUILDERS:
+        await query.answer()
+        await _end_previous_session(context)
+        questions = DRILL_BUILDERS[mode](language.code, _random)
+        review_session = ReviewSession(
+            practice=Practice(items=[], total=len(questions), drill=questions),
+            chat_id=query.message.chat_id,
+            message_id=query.message.message_id,
+        )
+        context.user_data[SESSION_KEY] = review_session
+        html, keyboard = await _next_screen(context, user)
+        await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        return
 
     word_list = None
     async with SessionLocal() as session:
@@ -204,9 +242,24 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         await query.answer(t("practice.no_audio"), show_alert=True)
         return
 
+    quiz_mode = items[0][1]
+    if quiz_mode in GENERATED_MODES and settings.card_source != "agent" and not settings.agent_fallback:
+        await query.answer(t("practice.clues_need_ai"), show_alert=True)
+        return
+
     await query.answer()
 
+    if quiz_mode in GENERATED_MODES:
+        current = context.user_data.get(SESSION_KEY)
+        if (
+            current and current.challenge is None
+            and (current.chat_id, current.message_id) == (query.message.chat_id, query.message.message_id)
+        ):
+            return
+
     await _end_previous_session(context)
+    if quiz_mode in GENERATED_MODES and SESSION_KEY in context.user_data:
+        return
     review_session = ReviewSession(
         practice=Practice(items=[(card.id, quiz_mode) for card, quiz_mode in items], total=len(items)),
         list_name=word_list.name if word_list else None,
@@ -214,6 +267,24 @@ async def on_practice_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         message_id=query.message.message_id,
     )
     context.user_data[SESSION_KEY] = review_session
+
+    if quiz_mode in GENERATED_MODES:
+        await query.edit_message_text(t("practice.preparing_clues"))
+        try:
+            clues = await generate_clues([card.word for card, _ in items], language, quiz_mode)
+        except CardGenerationError:
+            logger.exception("Could not prepare %s practice", quiz_mode)
+            clues = {}
+        if context.user_data.get(SESSION_KEY) is not review_session:
+            return
+        if not clues:
+            context.user_data.pop(SESSION_KEY, None)
+            await query.edit_message_text(t("practice.clues_unavailable"), reply_markup=kb.practice_menu_keyboard(list_id))
+            return
+        practice = review_session.practice
+        practice.clues = clues
+        practice.items = [(card.id, mode) for card, mode in items if card.word_id in clues]
+        practice.total = len(practice.items)
 
     html, keyboard = await _next_screen(context, user)
     await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
@@ -264,7 +335,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if challenge is None or challenge.card_id != card_id or not _accepts(challenge, action):
         # Double tap, an old message, or the bot restarted mid-session
         await query.answer(t("review.card_inactive"))
-        if action != kb.HINT and action not in kb.SPELL_ACTIONS:
+        if (card_id is None or card_id >= 0) and action != kb.HINT and action not in kb.SPELL_ACTIONS:
             await query.edit_message_reply_markup(reply_markup=None)
         return
 
@@ -285,6 +356,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await query.answer()
     review_session.message_id = query.message.message_id
     user = await _load_user(query.from_user.id)
+
+    if challenge.drill_solution is not None:
+        await _answer_drill(query, context, user, review_session, action, arg)
+        return
 
     if not await _card_exists(user, card_id):
         # The word was deleted (/vocabulary) while its card was on screen
@@ -339,7 +414,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         case kb.CHOOSE:
             if arg == challenge.correct_option:
                 interval = await _record(user, review_session, fsrs.Rating.Good)
-                result = _result_line(t("verdict.correct"), interval)
+                label = t("verdict.correct")
+                if challenge.mode is QuizMode.COLLOCATION:
+                    label += f" · {escape(challenge.expected)}"
+                result = _result_line(label, interval)
                 html, keyboard = await _next_screen(context, user, result)
             else:
                 await _record(user, review_session, fsrs.Rating.Again, keep_challenge=True)
@@ -415,11 +493,36 @@ def _spelling_screen(challenge: Challenge) -> tuple[str, InlineKeyboardMarkup]:
     return html, kb.spelling_keyboard(challenge.card_id, puzzle.letters, puzzle.selected, length)
 
 
+async def _answer_drill(
+    query: CallbackQuery,
+    context: ContextTypes.DEFAULT_TYPE,
+    user: User,
+    session: ReviewSession,
+    action: str,
+    option: int | None,
+) -> None:
+    challenge = session.challenge
+    solution = escape(challenge.drill_solution)
+    if action == kb.NEXT:
+        html, keyboard = await _next_screen(context, user)
+    elif action == kb.CHOOSE and option == challenge.correct_option:
+        await _record(user, session, fsrs.Rating.Good)
+        html, keyboard = await _next_screen(context, user, f"{t('verdict.correct')} · <b>{solution}</b>")
+    else:
+        await _record(user, session, fsrs.Rating.Again, keep_challenge=True)
+        html = t("review.correct_answer", answer=solution)
+        keyboard = kb.after_mistake_keyboard(challenge.card_id, can_override=False)
+    await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Typed answers. Runs before the add-word handler; passes through unless a typed answer is expected."""
 
     review_session: ReviewSession | None = context.user_data.get(SESSION_KEY)
     challenge = review_session.challenge if review_session else None
+    if review_session is not None and review_session.custom_ordinal and challenge is None:
+        await _custom_ordinal_input(update, context, review_session)
+        raise ApplicationHandlerStop
     if challenge is None or challenge.mode not in TYPED_MODES or challenge.phase is not Phase.QUESTION:
         return
 
@@ -451,6 +554,59 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     raise ApplicationHandlerStop
 
 
+async def _custom_ordinal_input(update: Update, context: ContextTypes.DEFAULT_TYPE, session: ReviewSession) -> None:
+    if session.practice is not None:
+        await update.message.reply_text(t("practice.preparing_clues"))
+        return
+    text = update.message.text.strip()
+    if not (text.isascii() and text.isdecimal() and len(text) <= MAX_ORDINAL_DIGITS and int(text) > 0):
+        await update.message.reply_text(t("practice.ordinal_input", digits=MAX_ORDINAL_DIGITS))
+        return
+
+    number = int(text)
+    if number > BUILTIN_ORDINAL_LIMIT and settings.card_source != "agent" and not settings.agent_fallback:
+        await update.message.reply_text(t("practice.ordinal_requires_ai", limit=BUILTIN_ORDINAL_LIMIT))
+        return
+
+    session.practice = Practice(items=[], total=1, drill=[])
+    user = await _load_user(update.effective_user.id)
+    await _remove_keyboard(context, session)
+    if number <= BUILTIN_ORDINAL_LIMIT:
+        await _show_custom_ordinal(update.message, context, session, user, number)
+    else:
+        status = await update.message.reply_text(t("practice.preparing_clues"))
+        context.application.create_task(
+            _show_custom_ordinal(status, context, session, user, number), update=update,
+        )
+
+
+async def _show_custom_ordinal(
+    message: Message, context: ContextTypes.DEFAULT_TYPE, session: ReviewSession, user: User, number: int,
+) -> None:
+    language = STUDY_LANGUAGES[user.study_language]
+    builtin = number <= BUILTIN_ORDINAL_LIMIT
+    try:
+        question = (
+            ordinal_question(language.code, number, _random)
+            if builtin else await large_ordinal_question(language, number)
+        )
+    except CardGenerationError:
+        if context.user_data.get(SESSION_KEY) is session:
+            session.practice = None
+            await message.edit_text(t("practice.ordinal_unavailable"), reply_markup=kb.stop_keyboard())
+            session.chat_id, session.message_id = message.chat_id, message.message_id
+        return
+    if context.user_data.get(SESSION_KEY) is not session:
+        return
+    session.practice.drill.append(question)
+    html, keyboard = await _next_screen(context, user)
+    if builtin:
+        await _send(message, session, html, keyboard)
+    else:
+        session.chat_id, session.message_id = message.chat_id, message.message_id
+        await message.edit_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
 # Buttons that are valid while a question is on screen, per mode
 QUESTION_ACTIONS = {
     QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE, kb.LISTEN, kb.BAD_HOOK},
@@ -459,12 +615,16 @@ QUESTION_ACTIONS = {
     QuizMode.TYPING: {kb.DONT_KNOW, kb.HINT},
     QuizMode.FORM: {kb.DONT_KNOW},
     QuizMode.DICTATION: {kb.DONT_KNOW},
+    QuizMode.COLLOCATION: {kb.CHOOSE, kb.DONT_KNOW},
+    QuizMode.DEFINITION: {kb.DONT_KNOW},
     QuizMode.SPELLING: {kb.DONT_KNOW, *kb.SPELL_ACTIONS},
     QuizMode.SPELLING_HARD: {kb.DONT_KNOW, *kb.SPELL_ACTIONS},
 }
 
 
 def _accepts(challenge: Challenge, action: str) -> bool:
+    if challenge.drill_solution is not None and challenge.phase is Phase.MISTAKE_RECORDED:
+        return action == kb.NEXT
     if challenge.phase is Phase.QUESTION:
         return action in QUESTION_ACTIONS[challenge.mode]
     if challenge.phase is Phase.MISTAKE_PENDING:
@@ -480,7 +640,7 @@ def _result_line(label: str, interval: timedelta | None) -> str:
 
 
 def _with_translation(challenge: Challenge, line: str) -> str:
-    """Dictation never shows the meaning, so a right answer ends with it."""
+    """Reveal the translation if the prompt kept it hidden."""
     return f"{line} · {escape(challenge.translation)}" if challenge.translation else line
 
 
@@ -539,6 +699,8 @@ async def _next_screen(
     """Question for the next card, or the session summary when nothing is left."""
 
     review_session: ReviewSession = context.user_data[SESSION_KEY]
+    if review_session.practice is not None and review_session.practice.drill is not None:
+        return _next_drill_screen(context, review_session, result_line)
     language = STUDY_LANGUAGES[user.study_language]
     now = utcnow()
 
@@ -597,6 +759,34 @@ async def _next_screen(
     return _question_screen(challenge, lines, keyboard)
 
 
+def _next_drill_screen(
+    context: ContextTypes.DEFAULT_TYPE, session: ReviewSession, result_line: str | None,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    practice = session.practice
+    lines = [result_line, ""] if result_line else []
+    if not practice.drill:
+        context.user_data.pop(SESSION_KEY, None)
+        keyboard = kb.custom_ordinal_keyboard() if session.custom_ordinal else None
+        return "\n".join([*lines, _summary(session, None, stopped=False)]), keyboard
+
+    question = practice.drill.pop(0)
+    options = [question.answer, *question.distractors]
+    _random.shuffle(options)
+    challenge = Challenge(
+        card_id=-_random.randrange(1, 2**31), mode=QuizMode.MULTIPLE_CHOICE, shown_at=utcnow(),
+        options=options, correct_option=options.index(question.answer), drill_solution=question.solution,
+    )
+    session.challenge = challenge
+    progress = t("review.practice_progress", number=practice.total - len(practice.drill), total=practice.total)
+    lines += [t(question.instruction_key), "", f"<b>{escape(question.prompt)}</b>"]
+    labels = options
+    if any(len(option) > 30 for option in options):
+        labels = [str(index) for index in range(1, len(options) + 1)]
+        lines += ["", *(f"{label}. {escape(option)}" for label, option in zip(labels, options, strict=True))]
+    lines += ["", _progress_line(session, progress)]
+    return "\n".join(lines), kb.choice_keyboard(challenge.card_id, labels)
+
+
 def _next_practice_screen(
     context: ContextTypes.DEFAULT_TYPE,
     user: User,
@@ -622,7 +812,10 @@ def _next_practice_screen(
 
     card_id, quiz_mode = practice.items.pop(0)
     card = cards_by_id[card_id]
-    question, keyboard, challenge = _question(language, card, cards, now, forced_mode=quiz_mode)
+    if quiz_mode in GENERATED_MODES:
+        question, keyboard, challenge = _clue_question(card, quiz_mode, practice.clues[card.word_id], now)
+    else:
+        question, keyboard, challenge = _question(language, card, cards, now, forced_mode=quiz_mode)
     review_session.challenge = challenge
 
     number = practice.total - len(practice.items)
@@ -650,7 +843,29 @@ def _progress_line(review_session: ReviewSession, progress: str) -> str:
     return f"<i>{progress}</i>"
 
 
-PRACTICE_LABELS = {QuizMode.FORM: "practice.forms", QuizMode.DICTATION: "practice.dictation"}
+PRACTICE_LABELS = {
+    QuizMode.FORM: "practice.forms",
+    QuizMode.DICTATION: "practice.dictation",
+    QuizMode.COLLOCATION: "practice.collocation",
+    QuizMode.DEFINITION: "practice.definition",
+}
+
+
+def _clue_question(
+    card: ReviewCard, mode: QuizMode, clue: Clue, now: datetime,
+) -> tuple[str, InlineKeyboardMarkup, Challenge]:
+    challenge = Challenge(card_id=card.id, mode=mode, shown_at=now)
+    prompt = f"<b>{escape(clue.prompt)}</b>"
+    if mode is QuizMode.COLLOCATION:
+        challenge.expected = clue.options[0]
+        challenge.options = clue.options.copy()
+        _random.shuffle(challenge.options)
+        challenge.correct_option = challenge.options.index(challenge.expected)
+        return f"{prompt}\n\n{t('question.collocation')}", kb.choice_keyboard(card.id, challenge.options), challenge
+
+    challenge.expected = card.word.lemma
+    challenge.translation = short_translation(card.word.translation)
+    return f"{prompt}\n\n{t('question.definition')}", kb.typing_keyboard(card.id), challenge
 
 
 def _question(
@@ -1017,6 +1232,11 @@ handlers = [
     CommandHandler("review", review_command),
     CommandHandler("practice", practice_command),
     CallbackQueryHandler(on_callback, pattern=f"^{kb.REVIEW_PREFIX}"),
+    CallbackQueryHandler(
+        on_practice_callback,
+        pattern=f"^{kb.PRACTICE_PREFIX}(?:{PracticeMode.COLLOCATION}|{PracticeMode.DEFINITION})(?=:|$)",
+        block=False,
+    ),
     CallbackQueryHandler(on_practice_callback, pattern=f"^{kb.PRACTICE_PREFIX}"),
 ]
 

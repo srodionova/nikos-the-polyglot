@@ -1,6 +1,7 @@
 """/practice: round planning and full rounds; nothing may touch the review schedule."""
 
 import random
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -13,6 +14,10 @@ from language_learning_bot.models import Direction, QuizMode, ReviewCard
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.cards.generator import CardGenerationError
+from language_learning_bot.services.review import clues as clue_service
+from language_learning_bot.services.review.clues import Clue, ClueBatch
+from language_learning_bot.services.review.drills import ordinal_from_names, ordinal_question, ordinal_round, time_round
 from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
 from test_review_flow import (  # noqa: F401  (fixtures)
     GRAFO_EXAMPLE,
@@ -120,7 +125,66 @@ async def test_menu(sessionmaker, context):
     assert labels == [
         "🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms", "🎧 Dictation",
         "🔡 Spelling", "🔡 Spelling (hard)",
+        "🧩 Words that go together", "💬 Recall from a definition",
+        "🕒 Time expressions", "🔢 Ordinal numbers",
+        "🔢 Choose an ordinal number",
     ]
+
+
+@pytest.mark.parametrize(("mode", "prompt", "options"), [
+    (PracticeMode.COLLOCATION, "γράφω ένα ___", ["γράμμα", "κουτάλι", "παπούτσι"]),
+    (PracticeMode.DEFINITION, "Βάζω λέξεις στο χαρτί.", []),
+])
+async def test_generated_practice_round(sessionmaker, context, monkeypatch, mode, prompt, options):
+    await add_words(sessionmaker, "γράφω")
+    before = await schedule_snapshot(sessionmaker)
+    monkeypatch.setattr(review.settings, "agent_fallback", True)
+
+    async def clues(words, language, quiz_mode):
+        assert language.code == "el" and quiz_mode.value == mode.value
+        [word] = words
+        return {word.id: Clue(word_id=word.id, prompt=prompt, options=options)}
+
+    monkeypatch.setattr(review, "generate_clues", clues)
+    start = await start_practice(context, mode)
+    assert prompt in screen(start)
+    current = challenge(context)
+    if options:
+        assert set(options) <= set(buttons(start))
+        done = screen(await tap(context, kb.CHOOSE, current.card_id, current.correct_option))
+    else:
+        assert "γράφω" not in screen(start)
+        done, consumed = await type_answer(context, "γράφω")
+        assert consumed
+
+    assert "Correct: 1 / 1" in done
+    assert await logs(sessionmaker) == []
+    assert await schedule_snapshot(sessionmaker) == before
+
+
+async def test_generated_practice_failure_restores_menu(sessionmaker, context, monkeypatch):
+    await add_words(sessionmaker, "γράφω")
+    monkeypatch.setattr(review.settings, "agent_fallback", True)
+    monkeypatch.setattr(review, "generate_clues", AsyncMock(side_effect=CardGenerationError()))
+
+    result = await start_practice(context, PracticeMode.DEFINITION)
+
+    assert "Couldn't prepare questions" in screen(result)
+    assert "💬 Recall from a definition" in buttons(result)
+    assert review.SESSION_KEY not in context.user_data
+
+
+@pytest.mark.parametrize(("mode", "prompt", "options"), [
+    (QuizMode.COLLOCATION, "Πρέπει να πάρουμε μια ___ σήμερα.", ["απόφαση", "παπούτσι", "κουτάλι"]),
+    (QuizMode.COLLOCATION, "Μια ___ σήμερα, γιατί η απόφαση είναι σημαντική.", ["απόφαση", "παπούτσι", "κουτάλι"]),
+    (QuizMode.DEFINITION, "Μια ΑΠΟΦΑΣΗ για το τι θα κάνουμε.", []),
+])
+async def test_generated_questions_reject_a_misplaced_answer(monkeypatch, mode, prompt, options):
+    word = SimpleNamespace(id=1, lemma="απόφαση", translation="decision", examples=[])
+    response = ClueBatch(questions=[Clue(word_id=1, prompt=prompt, options=options)])
+    monkeypatch.setattr(clue_service, "ask_structured", AsyncMock(return_value=response))
+
+    assert await clue_service.generate_clues([word], GREEK, mode) == {}
 
 
 @pytest.mark.parametrize(("mode", "extras"), [(PracticeMode.SPELLING, 0), (PracticeMode.SPELLING_HARD, 3)])
@@ -222,15 +286,107 @@ async def test_fill_gap_round(sessionmaker, context):
     assert "＿＿＿" in screen(query)
 
 
-async def test_empty_list_says_so_instead_of_the_menu(sessionmaker, context):
+async def test_empty_vocabulary_still_offers_builtin_drills(sessionmaker, context):
     update = MagicMock()
     update.effective_user.id = TELEGRAM_ID
     update.message.reply_text = AsyncMock()
 
     await review.practice_command(update, context)
 
-    assert "Your list is empty" in update.message.reply_text.await_args.args[0]
-    assert "reply_markup" not in update.message.reply_text.await_args.kwargs
+    keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
+    assert [button.text for row in keyboard.inline_keyboard for button in row] == [
+        "🕒 Time expressions", "🔢 Ordinal numbers",
+        "🔢 Choose an ordinal number",
+    ]
+
+
+@pytest.mark.parametrize("mode", [PracticeMode.TIME, PracticeMode.ORDINALS])
+async def test_builtin_round_scores_without_vocabulary_or_review_logs(sessionmaker, context, mode):
+    before = await schedule_snapshot(sessionmaker)
+    start = await start_practice(context, mode)
+    assert "Practice · 1 / 12" in screen(start)
+    first = challenge(context)
+    wrong = (first.correct_option + 1) % len(first.options)
+
+    feedback = await tap(context, kb.CHOOSE, first.card_id, wrong, message_id=700)
+    assert f"<b>{first.drill_solution}</b>" in screen(feedback)
+    await tap(context, kb.NEXT, first.card_id, message_id=700)
+    stale = await tap(context, kb.NEXT, first.card_id, message_id=700)
+    stale.edit_message_reply_markup.assert_not_awaited()
+
+    for _ in range(11):
+        current = challenge(context)
+        done = await tap(context, kb.CHOOSE, current.card_id, current.correct_option, message_id=700)
+
+    assert "Correct: 11 / 12" in screen(done)
+    assert await logs(sessionmaker) == []
+    assert await schedule_snapshot(sessionmaker) == before
+
+
+@pytest.mark.parametrize(("code", "expected", "time_words"), [
+    ("en", {"one → first", "twelve → twelfth", "thirty-one → thirty-first"}, {"at", "in", "on"}),
+    ("el", {"ένα → πρώτος", "δώδεκα → δωδέκατος", "τριάντα ένα → τριακοστός πρώτος"}, {"στις", "τον"}),
+])
+def test_builtin_drills_cover_number_range_and_time_categories(code, expected, time_words):
+    rounds = [ordinal_round(code, random.Random(seed)) for seed in range(20)]
+    assert all(len(round_) == 12 for round_ in rounds)
+    questions = [question for round_ in rounds for question in round_]
+    assert expected <= {question.solution for question in questions}
+    assert {int(question.prompt.split()[0]) for question in questions} == set(range(1, 32))
+    assert all(len(set([question.answer, *question.distractors])) == 4 for question in questions)
+    time = time_round(code, random.Random(1))
+    assert time_words <= {question.answer for question in time}
+
+
+@pytest.mark.parametrize(("code", "number", "expected"), [
+    ("en", 21, "twenty-first"),
+    ("en", 125, "one hundred twenty-fifth"),
+    ("en", 1000, "one thousandth"),
+    ("el", 125, "εκατοστός εικοστός πέμπτος"),
+    ("el", 1000, "χιλιοστός"),
+])
+def test_custom_ordinal_names(code, number, expected):
+    question = ordinal_question(code, number, random.Random(1))
+    assert question.answer == expected and expected not in question.distractors
+
+
+async def test_custom_ordinal_accepts_number_and_offers_another(sessionmaker, context):
+    prompt = await start_practice(context, PracticeMode.CUSTOM_ORDINAL)
+    assert "positive whole number" in screen(prompt)
+    error, consumed = await type_answer(context, "0")
+    assert consumed and "positive whole number" in error
+
+    question, consumed = await type_answer(context, "125")
+    assert consumed and "125 · εκατόν είκοσι πέντε" in question
+    current = challenge(context)
+    done = await tap(context, kb.CHOOSE, current.card_id, current.correct_option)
+    assert "εκατοστός εικοστός πέμπτος" in screen(done)
+    assert "🔢 Choose an ordinal number" in buttons(done)
+    assert await logs(sessionmaker) == []
+
+
+async def test_large_custom_ordinal_uses_codex_without_blocking(sessionmaker, context, monkeypatch):
+    await start_practice(context, PracticeMode.CUSTOM_ORDINAL)
+    monkeypatch.setattr(review.settings, "agent_fallback", True)
+    generated = ordinal_from_names("el", 2000, "δύο χιλιάδες", "δισχιλιοστός",
+                                   ("χιλιοστός", "τρισχιλιοστός", "τετρακισχιλιοστός"))
+    generate = AsyncMock(return_value=generated)
+    monkeypatch.setattr(review, "large_ordinal_question", generate)
+    context.application = SimpleNamespace(create_task=MagicMock())
+
+    update = MagicMock()
+    update.effective_user.id = TELEGRAM_ID
+    update.message.text = "2000"
+    status = MagicMock(chat_id=TELEGRAM_ID, message_id=900)
+    status.edit_text = AsyncMock()
+    update.message.reply_text = AsyncMock(return_value=status)
+    with pytest.raises(review.ApplicationHandlerStop):
+        await review.on_text(update, context)
+
+    generate.assert_not_awaited()
+    await context.application.create_task.call_args.args[0]
+    generate.assert_awaited_once_with(GREEK, 2000)
+    assert generated.prompt in status.edit_text.await_args.args[0]
 
 
 async def test_not_enough_words_keeps_menu(sessionmaker, context):

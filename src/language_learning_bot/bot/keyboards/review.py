@@ -176,19 +176,35 @@ def after_mistake_keyboard(
     return InlineKeyboardMarkup([row, _stop_row(card_id if listen else None, card_id if hook else None)])
 
 
-def practice_menu_keyboard(list_id: int | None = None) -> InlineKeyboardMarkup:
+def practice_menu_keyboard(list_id: int | None = None, *, has_words: bool = True) -> InlineKeyboardMarkup:
     """`list_id`: practice only the words of that list."""
 
     def button(key: str, mode: PracticeMode) -> InlineKeyboardButton:
         data = PRACTICE_PREFIX + mode.value + ("" if list_id is None else f":{list_id}")
         return InlineKeyboardButton(t(key), callback_data=data)
 
-    return InlineKeyboardMarkup([
+    rows = [
         [button("practice.mixed", PracticeMode.MIXED), button("practice.mc", PracticeMode.MULTIPLE_CHOICE)],
         [button("practice.gap", PracticeMode.FILL_GAP), button("practice.typing", PracticeMode.TYPING)],
         [button("practice.forms", PracticeMode.FORMS), button("practice.dictation", PracticeMode.DICTATION)],
         [button("practice.spelling", PracticeMode.SPELLING), button("practice.spelling_hard", PracticeMode.SPELLING_HARD)],
-    ])
+        [button("practice.collocation", PracticeMode.COLLOCATION)],
+        [button("practice.definition", PracticeMode.DEFINITION)],
+    ] if has_words else []
+    if list_id is None:
+        rows.append([button("practice.time", PracticeMode.TIME), button("practice.ordinals", PracticeMode.ORDINALS)])
+        rows.append([button("practice.custom_ordinal", PracticeMode.CUSTOM_ORDINAL)])
+    return InlineKeyboardMarkup(rows)
+
+
+def custom_ordinal_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(t("practice.custom_ordinal"), callback_data=PRACTICE_PREFIX + PracticeMode.CUSTOM_ORDINAL),
+    ]])
+
+
+def stop_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([_stop_row()])
 
 
 def parse_practice_callback(data: str) -> tuple[PracticeMode, int | None]:

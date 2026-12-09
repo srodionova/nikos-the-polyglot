@@ -64,7 +64,7 @@ Pending database migrations are applied automatically on startup.
 |---|---|
 | *(any word)* | Look up a word in any form and add it to your list; accents are optional and typos are tolerated (closest match) |
 | `/review` | Review cards that are due (flashcards, multiple choice, spelling, fill the gap, typing) |
-| `/practice` | Quiz yourself on random words in a mode you pick, including 🧩 Forms (past, plural, article…) and 🎧 Dictation; doesn't change the schedule |
+| `/practice` | Practise saved words, time expressions, or ordinal numbers without changing the review schedule. The ordinal round covers 1–31. Choose a specific number up to 1,000 offline, or enter up to 30 digits with Codex enabled. Words that go together and recall from a definition also use Codex. |
 | `/bundle <topic>` | Add words for a topic in one go (e.g. `/bundle top 50 slang words`): the AI picks the words, the dictionary adds forms; preview first |
 | `/suggest` | Words for a CEFR level you pick (A1–C2), previewed like a bundle |
 | `/vocabulary [search]` | Browse, search (🔎 button, any form or translation), edit and delete your words |

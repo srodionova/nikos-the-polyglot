@@ -22,15 +22,18 @@ def card(direction: Direction, state: fsrs.State = fsrs.State.Review, stability:
     (Direction.RECALL, fsrs.State.Learning, 0.5, True, QuizMode.FLASHCARD),          # learning step
     (Direction.RECALL, fsrs.State.Relearning, 3, True, QuizMode.FLASHCARD),          # forgot it
     (Direction.RECOGNITION, fsrs.State.Review, 2, True, QuizMode.MULTIPLE_CHOICE),
+    (Direction.RECOGNITION, fsrs.State.Review, 5, True, QuizMode.MULTIPLE_CHOICE),
     (Direction.RECOGNITION, fsrs.State.Review, 100, True, QuizMode.MULTIPLE_CHOICE),
     (Direction.RECALL, fsrs.State.Review, 2, True, QuizMode.MULTIPLE_CHOICE),
+    (Direction.RECALL, fsrs.State.Review, 3, True, QuizMode.SPELLING),
+    (Direction.RECALL, fsrs.State.Review, 5, True, QuizMode.SPELLING_HARD),
     (Direction.RECALL, fsrs.State.Review, 10, True, QuizMode.FILL_GAP),
     (Direction.RECALL, fsrs.State.Review, 40, True, QuizMode.TYPING),
 ])
 def test_choose_mode(direction, state, stability, reviewed, expected):
     review_card = card(direction, state, stability, reviewed)
 
-    assert choose_mode(review_card, can_multiple_choice=True, can_fill_gap=True) == expected
+    assert choose_mode(review_card, can_multiple_choice=True, can_fill_gap=True, can_spell=True) == expected
 
 
 def test_mode_fallbacks():
@@ -38,6 +41,8 @@ def test_mode_fallbacks():
         == QuizMode.FLASHCARD
     assert choose_mode(card(Direction.RECALL, stability=10), can_multiple_choice=True, can_fill_gap=False) \
         == QuizMode.TYPING
+    assert choose_mode(card(Direction.RECALL, stability=5), can_multiple_choice=True, can_fill_gap=True,
+                       can_spell=False) == QuizMode.FILL_GAP
 
 
 def test_gap_example_needs_the_word_in_the_sentence():

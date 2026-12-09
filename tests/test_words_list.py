@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import fsrs
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -11,9 +12,12 @@ from telegram.ext import ApplicationHandlerStop
 from language_learning_bot.bot.handlers import review, words
 from language_learning_bot.bot.keyboards import review as review_kb
 from language_learning_bot.bot.keyboards import words as kb
+from language_learning_bot.db.types import utcnow
 from language_learning_bot.models import PartOfSpeech, ReviewCard, Word
+from language_learning_bot.models.review import WORD_DIRECTIONS
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
+from language_learning_bot.services.stats import MATURE_DAYS, Stage
 
 TELEGRAM_ID = 3003
 
@@ -90,27 +94,62 @@ async def test_list_newest_first_with_stage_icons(sessionmaker, context):
     await add_word(sessionmaker, "δρόμος", "road", PartOfSpeech.NOUN,
                    {"gender": "masculine", "nominative_singular": "ο δρόμος"})
 
-    call = await send_list(context)
+    await send_list(context)
+    call = await tap(context, kb.SHOW_ALL)
 
     text = call.args[0]
     assert "📖 <b>Your words</b> (2)" in text
     assert text.index("ο δρόμος") < text.index("γράφω")
     assert "1. 🆕 <b>ο δρόμος</b> — road" in text
     assert "2. 🆕 <b>γράφω</b> — to write" in text
-    assert labels(call) == ["1", "2", "🔎 Search"]
+    assert labels(call) == ["1", "2", "🔎 Search", "📁 Folders"]
+
+
+async def test_folders_follow_review_progress_and_keep_navigation(sessionmaker, context):
+    word_id = await add_word(sessionmaker, "γράφω", "to write")
+    await add_word(sessionmaker, "τρώω", "to eat")
+    async with sessionmaker() as session:
+        cards = await session.scalars(select(ReviewCard).where(
+            ReviewCard.word_id == word_id, ReviewCard.direction.in_(WORD_DIRECTIONS),
+        ))
+        for card in cards:
+            card.last_review = utcnow()
+            card.state = fsrs.State.Review.value
+            card.stability = MATURE_DAYS
+        await session.commit()
+
+    folders = await send_list(context)
+    assert labels(folders) == [
+        "🆕 New (1)", "🌱 Learning (0)", "🌿 In review (0)", "🌳 Well known (1)",
+        "All words", "🔎 Search",
+    ]
+
+    folder = await tap(context, kb.STAGE, arg=Stage.MATURE)
+    assert "γράφω" in folder.args[0]
+    assert "τρώω" not in folder.args[0]
+    await tap(context, kb.OPEN, word_id)
+    assert (await tap(context, kb.BACK_TO_LIST)).args == folder.args
+    await tap(context, kb.SEARCH)
+    results, consumed = await type_search(context, "eat")
+    assert consumed and "τρώω" in results.args[0]
+    empty = await tap(context, kb.STAGE, arg=Stage.LEARNING)
+    assert "No words" in empty.args[0]
+    assert "📁 Folders" in labels(empty)
+    assert labels(await tap(context, kb.FOLDERS)) == labels(folders)
 
 
 async def test_pagination(sessionmaker, context):
     for i in range(23):
         await add_word(sessionmaker, f"λέξη{i:02}", f"word {i}")
 
-    call = await send_list(context)
+    await send_list(context)
+    call = await tap(context, kb.STAGE, arg=Stage.NEW)
     assert "page 1/3" in call.args[0]
-    assert labels(call)[-2:] == ["Next ▶", "🔎 Search"]
+    assert labels(call)[-3:] == ["Next ▶", "🔎 Search", "📁 Folders"]
 
     call = await tap(context, kb.PAGE, arg=2)
     assert "page 3/3" in call.args[0]
-    assert labels(call) == ["1", "2", "3", "◀ Previous", "🔎 Search"]
+    assert labels(call) == ["1", "2", "3", "◀ Previous", "🔎 Search", "📁 Folders"]
 
 
 async def test_search_ignores_accents_and_matches_translations(sessionmaker, context):

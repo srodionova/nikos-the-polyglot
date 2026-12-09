@@ -7,16 +7,21 @@ from language_learning_bot.services.cards.models import CardData, Example
 
 # FSRS stability ~ days until recall probability drops to 90%
 FILL_GAP_FROM_DAYS = 5
+SPELLING_FROM_DAYS = 3
+HARD_SPELLING_FROM_DAYS = 5
+SPELLING_UNTIL_DAYS = 10
 TYPING_FROM_DAYS = 20
 
 MULTIPLE_CHOICE_OPTIONS = 4
 
 
-def choose_mode(card: ReviewCard, *, can_multiple_choice: bool, can_fill_gap: bool) -> QuizMode:
+def choose_mode(
+    card: ReviewCard, *, can_multiple_choice: bool, can_fill_gap: bool, can_spell: bool = False,
+) -> QuizMode:
     """
     New and learning cards: flashcard (the learner needs to see the answer first).
     Recognition (target -> native): multiple choice, as free-typed translations can't be graded.
-    Recall (native -> target): multiple choice -> fill the gap -> typing as stability grows.
+    Recall (native -> target): multiple choice, spelling, fill the gap, then typing as stability grows.
     Forms: always a typed form.
     """
     if card.direction == Direction.FORMS:
@@ -28,10 +33,13 @@ def choose_mode(card: ReviewCard, *, can_multiple_choice: bool, can_fill_gap: bo
 
     stability = card.stability or 0
 
-    if card.direction == Direction.RECALL and stability >= TYPING_FROM_DAYS:
-        return QuizMode.TYPING
-    if card.direction == Direction.RECALL and stability >= FILL_GAP_FROM_DAYS:
-        return QuizMode.FILL_GAP if can_fill_gap else QuizMode.TYPING
+    if card.direction == Direction.RECALL:
+        if stability >= TYPING_FROM_DAYS:
+            return QuizMode.TYPING
+        if can_spell and SPELLING_FROM_DAYS <= stability < SPELLING_UNTIL_DAYS:
+            return QuizMode.SPELLING_HARD if stability >= HARD_SPELLING_FROM_DAYS else QuizMode.SPELLING
+        if stability >= FILL_GAP_FROM_DAYS:
+            return QuizMode.FILL_GAP if can_fill_gap else QuizMode.TYPING
 
     return QuizMode.MULTIPLE_CHOICE if can_multiple_choice else QuizMode.FLASHCARD
 

@@ -115,10 +115,15 @@ async def type_answer(context, text: str) -> tuple[str | None, bool]:
     return None, False
 
 
-async def tap(context, action: str, card_id: int | None = None, arg: int | None = None) -> MagicMock:
+async def tap(
+    context, action: str, card_id: int | None = None, arg: int | None = None, *, message_id: int = 900,
+) -> MagicMock:
     update = MagicMock()
     update.callback_query.data = kb.callback(action, card_id, arg)
     update.callback_query.from_user.id = TELEGRAM_ID
+    update.callback_query.message = sent_message()
+    update.callback_query.message.message_id = message_id
+    update.callback_query.message.text_html = "<b>Typing question</b>"
     update.callback_query.answer = AsyncMock()
     update.callback_query.edit_message_text = AsyncMock()
     update.callback_query.edit_message_reply_markup = AsyncMock()
@@ -434,7 +439,7 @@ async def test_daily_new_card_limit(sessionmaker, context, monkeypatch):
 async def start_multiple_choice(sessionmaker, context, direction=Direction.RECOGNITION) -> str:
     await add_words(sessionmaker, "γράφω", "τρώω", "πίνω", "παίζω")
     await postpone_all(sessionmaker, except_lemma="γράφω")
-    await make_known(sessionmaker, "γράφω", direction, stability=3)
+    await make_known(sessionmaker, "γράφω", direction, stability=2)
     return await start_review(context)
 
 
@@ -487,6 +492,34 @@ async def test_multiple_choice_needs_four_words(sessionmaker, context):
     await start_review(context)
 
     assert challenge(context).mode == QuizMode.FLASHCARD
+
+
+@pytest.mark.parametrize(("stability", "mode", "rating"), [
+    (3, QuizMode.SPELLING, fsrs.Rating.Good),
+    (5, QuizMode.SPELLING_HARD, fsrs.Rating.Again),
+])
+async def test_scheduled_spelling_records_the_result(sessionmaker, context, stability, mode, rating):
+    word = "γράφω"
+    await add_words(sessionmaker, word)
+    await make_known(sessionmaker, word, Direction.RECALL, stability=stability)
+
+    front = await start_review(context)
+    current = challenge(context)
+    assert current.mode == mode
+    assert "<code>_ _ _ _ _</code>" in front
+    assert len(current.spelling.letters) == len(word) + (3 if mode is QuizMode.SPELLING_HARD else 0)
+    answer = word if rating is fsrs.Rating.Good else word[::-1]
+    for letter in answer:
+        await tap(context, kb.SPELL_LETTER, current.card_id, current.spelling.letters.index(letter))
+
+    result = await tap(context, kb.SPELL_CHECK, current.card_id)
+    if rating is fsrs.Rating.Good:
+        assert "✅ Correct · next in" in screen(result)
+    else:
+        assert "Correct: <b>γράφω</b>" in screen(result)
+        await tap(context, kb.NEXT, current.card_id)
+    [log] = await logs(sessionmaker)
+    assert (log.rating, log.mode) == (rating, mode)
 
 
 # --- fill the gap and typing ---------------------------------------------------------------
@@ -547,6 +580,35 @@ async def test_typing_accent_mistake_is_hard(sessionmaker, context):
     assert "check the accent, <b>γράφω</b>" in reply
     [log] = await logs(sessionmaker)
     assert (log.rating, log.mode) == (fsrs.Rating.Hard, QuizMode.TYPING)
+
+
+async def test_typing_hints_reveal_two_letters_and_grade_correct_answer_hard(sessionmaker, context):
+    await start_typed(sessionmaker, context, stability=30)
+    card_id = challenge(context).card_id
+
+    first = await tap(context, kb.HINT, card_id, 1)
+    assert "<b>Typing question</b>" in screen(first)
+    assert "<code>γ _ _ _ _</code>" in screen(first)
+    assert "💡 One more letter" in buttons(first)
+
+    duplicate = await tap(context, kb.HINT, card_id, 1)
+    duplicate.edit_message_text.assert_not_awaited()
+    duplicate.edit_message_reply_markup.assert_not_awaited()
+
+    second = await tap(context, kb.HINT, card_id, 2)
+    assert "<code>γ ρ _ _ _</code>" in screen(second)
+    assert buttons(second) == ["🤷 Don't know", "⏹ Stop"]
+    assert await logs(sessionmaker) == []
+
+    _, consumed = await type_answer(context, "γράφω")
+    assert consumed
+    [log] = await logs(sessionmaker)
+    assert log.rating == fsrs.Rating.Hard
+
+
+@pytest.mark.parametrize("word, hints", [("a", ()), ("go", ("g _",)), ("νά", ("ν _",))])
+def test_typing_hints_leave_one_letter_hidden(word, hints):
+    assert review._typing_hints(word) == hints
 
 
 async def test_typing_wrong_then_i_was_right(sessionmaker, context):

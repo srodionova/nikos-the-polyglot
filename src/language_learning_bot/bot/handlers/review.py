@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum, auto
 from html import escape
+from unicodedata import normalize as unicode_normalize
 
 import fsrs
 from telegram import CallbackQuery, InlineKeyboardMarkup, Message, Update
@@ -53,7 +54,14 @@ from language_learning_bot.services.review.modes import (
     gap_example,
     short_translation,
 )
-from language_learning_bot.services.review.practice import NotEnoughWords, PracticeMode, plan_round
+from language_learning_bot.services.review.practice import (
+    SPELLING_MODES,
+    NotEnoughWords,
+    PracticeMode,
+    SpellingPuzzle,
+    plan_round,
+    spelling_word,
+)
 from language_learning_bot.services.review.due import load_queue
 
 logger = logging.getLogger(__name__)
@@ -86,6 +94,11 @@ class Challenge:
     skip_rating: fsrs.Rating | None = None            # flashcard: what "Skip" counts as
     confidence: Confidence | None = None              # flashcard: how sure the learner felt
     translation: str | None = None                    # dictation: shown after a right answer
+    hints: tuple[str, ...] = ()
+    hints_used: int = 0
+    unhinted_html: str | None = None
+    spelling: SpellingPuzzle | None = None
+    spelling_header: str = ""
 
 
 @dataclass
@@ -251,7 +264,22 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if challenge is None or challenge.card_id != card_id or not _accepts(challenge, action):
         # Double tap, an old message, or the bot restarted mid-session
         await query.answer(t("review.card_inactive"))
-        await query.edit_message_reply_markup(reply_markup=None)
+        if action != kb.HINT and action not in kb.SPELL_ACTIONS:
+            await query.edit_message_reply_markup(reply_markup=None)
+        return
+
+    if action == kb.HINT and (
+        query.message.message_id != review_session.message_id
+        or arg != challenge.hints_used + 1
+        or arg > len(challenge.hints)
+    ):
+        await query.answer(t("review.card_inactive"))
+        return
+
+    if action in kb.SPELL_ACTIONS and (
+        query.message.message_id != review_session.message_id or query.message.chat_id != review_session.chat_id
+    ):
+        await query.answer(t("review.card_inactive"))
         return
 
     await query.answer()
@@ -276,6 +304,20 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     await _clear_voice(context, review_session)
 
     match action:
+        case kb.SPELL_LETTER | kb.SPELL_UNDO | kb.SPELL_CHECK:
+            await _spell(query, user, context, review_session, action, arg)
+            return
+
+        case kb.HINT:
+            if challenge.unhinted_html is None:
+                challenge.unhinted_html = query.message.text_html
+            pattern = escape(challenge.hints[arg - 1])
+            html = f"{challenge.unhinted_html}\n\n{t('review.typing_hint', pattern=pattern)}"
+            keyboard = kb.typing_keyboard(card_id, next_hint=arg + 1 if arg < len(challenge.hints) else None)
+            await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            challenge.hints_used = arg
+            return
+
         case kb.SHOW:
             challenge.confidence = Confidence(arg) if arg else None
             html, keyboard = await _flashcard_answer_screen(user, card_id)
@@ -315,7 +357,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             html, keyboard = await _next_screen(context, user)
 
         case kb.I_WAS_RIGHT:
-            interval = await _record(user, review_session, fsrs.Rating.Good)
+            rating = fsrs.Rating.Hard if challenge.hints_used else fsrs.Rating.Good
+            interval = await _record(user, review_session, rating)
             result = _result_line(_with_translation(challenge, t("review.counted_correct")), interval)
             html, keyboard = await _next_screen(context, user, result)
 
@@ -323,6 +366,53 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
 
     await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+async def _spell(
+    query: CallbackQuery,
+    user: User,
+    context: ContextTypes.DEFAULT_TYPE,
+    review_session: ReviewSession,
+    action: str,
+    index: int | None,
+) -> None:
+    challenge = review_session.challenge
+    puzzle = challenge.spelling
+    length = len(challenge.expected)
+    if action == kb.SPELL_CHECK:
+        if len(puzzle.selected) != length:
+            return
+        if puzzle.answer == challenge.expected:
+            interval = await _record(user, review_session, fsrs.Rating.Good)
+            html, keyboard = await _next_screen(context, user, _result_line(t("verdict.correct"), interval))
+        else:
+            await _record(user, review_session, fsrs.Rating.Again, keep_challenge=True)
+            html, keyboard = await _mistake_screen(
+                user, review_session, t("review.you_wrote", answer=escape(puzzle.answer)),
+            )
+    else:
+        if action == kb.SPELL_UNDO:
+            if not puzzle.selected:
+                return
+            puzzle.selected.pop()
+        else:
+            if (
+                index is None or not 0 <= index < len(puzzle.letters)
+                or index in puzzle.selected or len(puzzle.selected) >= length
+            ):
+                return
+            puzzle.selected.append(index)
+        html, keyboard = _spelling_screen(challenge)
+
+    await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+def _spelling_screen(challenge: Challenge) -> tuple[str, InlineKeyboardMarkup]:
+    puzzle = challenge.spelling
+    length = len(challenge.expected)
+    slots = " ".join(list(puzzle.answer) + ["_"] * (length - len(puzzle.selected)))
+    html = f"{challenge.spelling_header}\n\n<code>{escape(slots)}</code>"
+    return html, kb.spelling_keyboard(challenge.card_id, puzzle.letters, puzzle.selected, length)
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -351,7 +441,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         challenge.phase = Phase.MISTAKE_PENDING
         html, keyboard = await _mistake_screen(user, review_session, t("review.you_wrote", answer=escape(answer)))
     else:
-        interval = await _record(user, review_session, result.rating)
+        rating = fsrs.Rating.Hard if challenge.hints_used else result.rating
+        interval = await _record(user, review_session, rating)
         line = _with_translation(challenge, _verdict_line(result.verdict, challenge.expected))
         html, keyboard = await _next_screen(context, user, _result_line(line, interval))
 
@@ -365,9 +456,11 @@ QUESTION_ACTIONS = {
     QuizMode.FLASHCARD: {kb.SHOW, kb.SKIP, kb.RATE, kb.LISTEN, kb.BAD_HOOK},
     QuizMode.MULTIPLE_CHOICE: {kb.CHOOSE, kb.DONT_KNOW},
     QuizMode.FILL_GAP: {kb.DONT_KNOW},
-    QuizMode.TYPING: {kb.DONT_KNOW},
+    QuizMode.TYPING: {kb.DONT_KNOW, kb.HINT},
     QuizMode.FORM: {kb.DONT_KNOW},
     QuizMode.DICTATION: {kb.DONT_KNOW},
+    QuizMode.SPELLING: {kb.DONT_KNOW, *kb.SPELL_ACTIONS},
+    QuizMode.SPELLING_HARD: {kb.DONT_KNOW, *kb.SPELL_ACTIONS},
 }
 
 
@@ -501,7 +594,7 @@ async def _next_screen(
     left = min(len(queue.cards), left_in_session)
     lines += [_direction_label(user, card), "", question, "", _progress_line(review_session, t("review.left", count=left))]
 
-    return "\n".join(lines), keyboard
+    return _question_screen(challenge, lines, keyboard)
 
 
 def _next_practice_screen(
@@ -537,7 +630,17 @@ def _next_practice_screen(
     label = t(PRACTICE_LABELS[challenge.mode]) if challenge.mode in PRACTICE_LABELS else _direction_label(user, card)
     progress = t("review.practice_progress", number=number, total=practice.total)
     lines += [label, "", question, "", _progress_line(review_session, progress)]
-    return "\n".join(lines), keyboard
+    return _question_screen(challenge, lines, keyboard)
+
+
+def _question_screen(
+    challenge: Challenge, lines: list[str], keyboard: InlineKeyboardMarkup | None,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    html = "\n".join(lines)
+    if challenge.spelling is not None:
+        challenge.spelling_header = html
+        return _spelling_screen(challenge)
+    return html, keyboard
 
 
 def _progress_line(review_session: ReviewSession, progress: str) -> str:
@@ -556,7 +659,7 @@ def _question(
     all_cards: list[ReviewCard],
     now: datetime,
     forced_mode: QuizMode | None = None,
-) -> tuple[str, InlineKeyboardMarkup, Challenge]:
+) -> tuple[str, InlineKeyboardMarkup | None, Challenge]:
     """Question screen for `card`; the mode follows the schedule unless `forced_mode` (practice)."""
 
     data = CardData.from_word(card.word)
@@ -566,9 +669,13 @@ def _question(
     distractors = _distractors(language, card, all_cards, recall)
     example = gap_example(data)
     can_multiple_choice = len(distractors) >= MULTIPLE_CHOICE_OPTIONS - 1
+    spelling = spelling_word(data.lemma)
 
     if forced_mode is None:
-        mode = choose_mode(card, can_multiple_choice=can_multiple_choice, can_fill_gap=example is not None)
+        mode = choose_mode(
+            card, can_multiple_choice=can_multiple_choice, can_fill_gap=example is not None,
+            can_spell=spelling is not None,
+        )
     elif forced_mode == QuizMode.FILL_GAP and example is None:
         mode = QuizMode.TYPING  # example removed since the round was planned
     elif forced_mode == QuizMode.MULTIPLE_CHOICE and not can_multiple_choice:
@@ -577,9 +684,18 @@ def _question(
         mode = forced_mode
     if mode == QuizMode.FORM and not language.form_questions(data):
         mode = QuizMode.TYPING  # forms removed since the round was planned, or since the queue was built
+    if mode in SPELLING_MODES and spelling is None:
+        mode = QuizMode.TYPING  # the word was edited since the round was planned
     challenge = Challenge(card_id=card.id, mode=mode, shown_at=now)
 
     match mode:
+        case QuizMode.SPELLING | QuizMode.SPELLING_HARD:
+            challenge.expected = spelling
+            hard = mode is QuizMode.SPELLING_HARD
+            challenge.spelling = SpellingPuzzle.build(spelling, language.code, hard, _random)
+            prompt = t("question.spelling_hard" if hard else "question.spelling")
+            return f"<b>{escape(data.translation)}</b> · {pos}\n\n{prompt}", None, challenge
+
         case QuizMode.MULTIPLE_CHOICE:
             correct = language.headword(data) if recall else short_translation(data.translation)
             options = distractors + [correct]
@@ -626,10 +742,12 @@ def _question(
 
         case QuizMode.TYPING:
             challenge.expected = language.headword(data)
-            hint = t("question.article_optional") if language.split_article(challenge.expected)[0] else ""
+            article, headword = language.split_article(challenge.expected)
+            hint = t("question.article_optional") if article else ""
+            challenge.hints = _typing_hints(headword)
             name = t(f"language.{language.code}")
             question = f"<b>{escape(data.translation)}</b> · {pos}\n\n{t('question.type_word', language=name, hint=hint)}"
-            return question, kb.typing_keyboard(card.id), challenge
+            return question, kb.typing_keyboard(card.id, next_hint=1 if challenge.hints else None), challenge
 
         case _:
             # "Skip" = "I know it": a word known before it was ever reviewed skips the learning
@@ -639,6 +757,20 @@ def _question(
             keyboard = kb.front_keyboard(card.id, skip_interval)
             front = language.render_front(data, recall=recall)
             return f"{front}\n\n<i>{t('question.do_you_know')}</i>", keyboard, challenge
+
+
+def _typing_hints(headword: str) -> tuple[str, ...]:
+    """Keep word boundaries visible and always leave at least one letter hidden."""
+    characters = list(unicode_normalize("NFC", headword))
+    letter_positions = [index for index, character in enumerate(characters) if character.isalpha()]
+    masked = characters.copy()
+    for index in letter_positions:
+        masked[index] = "_"
+    patterns = []
+    for index in letter_positions[:min(2, len(letter_positions) - 1)]:
+        masked[index] = characters[index]
+        patterns.append(" ".join(masked))
+    return tuple(patterns)
 
 
 def _distractors(language: LanguageProfile, card: ReviewCard, all_cards: list[ReviewCard], recall: bool) -> list[str]:

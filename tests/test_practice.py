@@ -18,6 +18,7 @@ from test_review_flow import (  # noqa: F401  (fixtures)
     GRAFO_EXAMPLE,
     TELEGRAM_ID,
     add_words,
+    buttons,
     challenge,
     context,
     logs,
@@ -116,7 +117,59 @@ async def test_menu(sessionmaker, context):
 
     keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
     labels = [b.text for row in keyboard.inline_keyboard for b in row]
-    assert labels == ["🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms", "🎧 Dictation"]
+    assert labels == [
+        "🔀 Mixed", "🔤 Multiple choice", "📝 Fill the gap", "✍️ Typing", "🧩 Forms", "🎧 Dictation",
+        "🔡 Spelling", "🔡 Spelling (hard)",
+    ]
+
+
+@pytest.mark.parametrize(("mode", "extras"), [(PracticeMode.SPELLING, 0), (PracticeMode.SPELLING_HARD, 3)])
+async def test_spelling_round_with_duplicate_letters_and_undo(sessionmaker, context, mode, extras):
+    word = "γράμμα"
+    await add_words(sessionmaker, word, "κάνω μπάνιο")
+    before = await schedule_snapshot(sessionmaker)
+
+    start = await start_practice(context, mode)
+    current = challenge(context)
+    puzzle = current.spelling
+    assert current.expected == word
+    assert len(puzzle.letters) == len(word) + extras
+    assert puzzle.letters != list(word)
+    assert "Practice · 1 / 1" in screen(start)
+    assert "✓ Check" not in buttons(start)
+
+    first = puzzle.letters.index(word[0])
+    await tap(context, kb.SPELL_LETTER, current.card_id, first, message_id=700)
+    duplicate = await tap(context, kb.SPELL_LETTER, current.card_id, first, message_id=700)
+    duplicate.edit_message_text.assert_not_awaited()
+    assert puzzle.answer == word[0]
+    await tap(context, kb.SPELL_UNDO, current.card_id, message_id=700)
+    assert puzzle.answer == ""
+
+    for letter in word:
+        index = next(i for i, tile in enumerate(puzzle.letters) if tile == letter and i not in puzzle.selected)
+        filled = await tap(context, kb.SPELL_LETTER, current.card_id, index, message_id=700)
+
+    assert "✓ Check" in buttons(filled)
+    finished = await tap(context, kb.SPELL_CHECK, current.card_id, message_id=700)
+    assert "Correct: 1 / 1" in screen(finished)
+    assert await logs(sessionmaker) == []
+    assert await schedule_snapshot(sessionmaker) == before
+
+
+async def test_spelling_wrong_order_shows_correct_spelling(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
+    await start_practice(context, PracticeMode.SPELLING)
+    current = challenge(context)
+
+    for letter in reversed(current.expected):
+        index = current.spelling.letters.index(letter)
+        await tap(context, kb.SPELL_LETTER, current.card_id, index, message_id=700)
+
+    mistake = await tap(context, kb.SPELL_CHECK, current.card_id, message_id=700)
+    assert "Correct: <b>γράφω</b>" in screen(mistake)
+    finished = await tap(context, kb.NEXT, current.card_id, message_id=700)
+    assert "Correct: 0 / 1" in screen(finished)
 
 
 async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):

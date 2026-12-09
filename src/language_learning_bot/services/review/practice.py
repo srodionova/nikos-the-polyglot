@@ -1,7 +1,10 @@
 """Practice rounds: quiz any words in a chosen mode, outside the FSRS schedule."""
 
 import random
+from dataclasses import dataclass, field
 from enum import StrEnum
+from string import ascii_lowercase
+from unicodedata import normalize
 
 from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import LanguageProfile
@@ -11,6 +14,8 @@ from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.review.modes import MULTIPLE_CHOICE_OPTIONS, gap_example
 
 ROUND_SIZE = 10
+SPELLING_MODES = {QuizMode.SPELLING, QuizMode.SPELLING_HARD}
+SPELLING_ALPHABETS = {"el": "αβγδεζηθικλμνξοπρστυφχψω", "en": ascii_lowercase}
 
 
 class PracticeMode(StrEnum):
@@ -20,6 +25,38 @@ class PracticeMode(StrEnum):
     TYPING = "typing"
     FORMS = "forms"
     DICTATION = "dictation"
+    SPELLING = "spelling"
+    SPELLING_HARD = "spelling_hard"
+
+
+def spelling_word(lemma: str) -> str | None:
+    word = normalize("NFC", lemma.lower())
+    return word if 2 <= len(word) <= 20 and word.isalpha() else None
+
+
+@dataclass
+class SpellingPuzzle:
+    letters: list[str]
+    selected: list[int] = field(default_factory=list)
+
+    @classmethod
+    def build(cls, word: str, language: str, hard: bool, rng: random.Random) -> "SpellingPuzzle":
+        letters = list(word)
+        if hard:
+            extras = [letter for letter in SPELLING_ALPHABETS[language] if letter not in word]
+            letters.extend(rng.sample(extras, 3))
+        rng.shuffle(letters)
+        if letters == list(word):
+            # Keep the regular board out of answer order when a different order is possible.
+            for index, letter in enumerate(letters[1:], start=1):
+                if letter != letters[0]:
+                    letters[0], letters[index] = letters[index], letters[0]
+                    break
+        return cls(letters)
+
+    @property
+    def answer(self) -> str:
+        return "".join(self.letters[index] for index in self.selected)
 
 
 class NotEnoughWords(Exception):
@@ -49,12 +86,14 @@ def plan_round(
     for word in words.values():
         if word_ids is not None and word.id not in word_ids:
             continue
-        modes = _possible_modes(word, language, enough_for_choice)
-        if mode is PracticeMode.MIXED:
+        requested = _QUIZ_MODES.get(mode)
+        if requested in SPELLING_MODES:
+            modes = [requested] if spelling_word(word.lemma) else []
+        elif mode is PracticeMode.MIXED:
             # Dictation needs headphones or a quiet room, so it's only asked for by name
-            modes = [m for m in modes if m != QuizMode.DICTATION]
+            modes = [m for m in _possible_modes(word, language, enough_for_choice) if m != QuizMode.DICTATION]
         else:
-            modes = [m for m in modes if m == _QUIZ_MODES[mode]]
+            modes = [m for m in _possible_modes(word, language, enough_for_choice) if m == requested]
         if not modes:
             continue
 
@@ -78,6 +117,8 @@ _QUIZ_MODES = {
     PracticeMode.TYPING: QuizMode.TYPING,
     PracticeMode.FORMS: QuizMode.FORM,
     PracticeMode.DICTATION: QuizMode.DICTATION,
+    PracticeMode.SPELLING: QuizMode.SPELLING,
+    PracticeMode.SPELLING_HARD: QuizMode.SPELLING_HARD,
 }
 
 _NOT_ENOUGH = {
@@ -87,6 +128,8 @@ _NOT_ENOUGH = {
     PracticeMode.TYPING: "practice.add_words_first",
     PracticeMode.FORMS: "practice.needs_forms",
     PracticeMode.DICTATION: "practice.add_words_first",
+    PracticeMode.SPELLING: "practice.needs_spelling_words",
+    PracticeMode.SPELLING_HARD: "practice.needs_spelling_words",
 }
 
 

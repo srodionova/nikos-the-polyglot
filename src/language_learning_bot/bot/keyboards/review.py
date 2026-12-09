@@ -16,6 +16,11 @@ SKIP = "skip"          # flashcard: "I know it", rate without revealing the answ
 RATE = "rate"          # flashcard: self-grade; arg: rating
 CHOOSE = "pick"        # multiple choice; arg: option index
 DONT_KNOW = "idk"      # any quiz mode: give up, counts as Again
+HINT = "hint"          # typing: reveal the next letter; arg: hint number
+SPELL_LETTER = "letter"
+SPELL_UNDO = "undo"
+SPELL_CHECK = "check"
+SPELL_ACTIONS = {SPELL_LETTER, SPELL_UNDO, SPELL_CHECK}
 NEXT = "next"          # after a wrong answer: accept Again and continue
 I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
 LISTEN = "listen"      # on an answer: send the word and example as a voice message
@@ -126,11 +131,36 @@ def choice_keyboard(card_id: int, options: list[str]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def typing_keyboard(card_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[
+def typing_keyboard(card_id: int, next_hint: int | None = None) -> InlineKeyboardMarkup:
+    buttons = [
         InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
         *_stop_row(),
-    ]])
+    ]
+    if next_hint is not None:
+        key = "button.hint" if next_hint == 1 else "button.more_hint"
+        buttons.insert(0, InlineKeyboardButton(t(key), callback_data=callback(HINT, card_id, next_hint)))
+    return InlineKeyboardMarkup([buttons])
+
+
+def spelling_keyboard(card_id: int, letters: list[str], selected: list[int], length: int) -> InlineKeyboardMarkup:
+    tiles = [
+        InlineKeyboardButton(letter, callback_data=callback(SPELL_LETTER, card_id, index))
+        for index, letter in enumerate(letters)
+        if len(selected) < length and index not in selected
+    ]
+    rows = [tiles[index:index + 6] for index in range(0, len(tiles), 6)]
+    controls = []
+    if selected:
+        controls.append(InlineKeyboardButton(t("button.spell_undo"), callback_data=callback(SPELL_UNDO, card_id)))
+    if len(selected) == length:
+        controls.append(InlineKeyboardButton(t("button.spell_check"), callback_data=callback(SPELL_CHECK, card_id)))
+    if controls:
+        rows.append(controls)
+    rows.append([
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
+        *_stop_row(),
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 def after_mistake_keyboard(
@@ -157,6 +187,7 @@ def practice_menu_keyboard(list_id: int | None = None) -> InlineKeyboardMarkup:
         [button("practice.mixed", PracticeMode.MIXED), button("practice.mc", PracticeMode.MULTIPLE_CHOICE)],
         [button("practice.gap", PracticeMode.FILL_GAP), button("practice.typing", PracticeMode.TYPING)],
         [button("practice.forms", PracticeMode.FORMS), button("practice.dictation", PracticeMode.DICTATION)],
+        [button("practice.spelling", PracticeMode.SPELLING), button("practice.spelling_hard", PracticeMode.SPELLING_HARD)],
     ])
 
 

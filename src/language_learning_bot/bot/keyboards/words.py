@@ -2,6 +2,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from language_learning_bot.i18n import t
 from language_learning_bot.languages.base import EditableField
+from language_learning_bot.services.stats import Stage
 
 WORDS_PREFIX = "words:"
 
@@ -15,6 +16,8 @@ BACK_TO_WORD = "w"  # cancel edit / delete
 BACK_TO_LIST = "b"
 SEARCH = "s"        # ask for a word to find
 SHOW_ALL = "a"      # leave the search results
+FOLDERS = "g"
+STAGE = "l"         # arg: learning stage
 
 
 def callback(action: str, word_id: int | None = None, arg: str | int | None = None) -> str:
@@ -27,9 +30,9 @@ def callback(action: str, word_id: int | None = None, arg: str | int | None = No
 
 
 def parse_callback(data: str) -> tuple[str, int | None, str | None]:
-    """(action, word id, extra argument); for PAGE the page number is the argument."""
+    """(action, word id, extra argument); PAGE and STAGE only carry an argument."""
     action, *rest = data.removeprefix(WORDS_PREFIX).split(":", 2)
-    if action == PAGE:
+    if action in (PAGE, STAGE):
         return action, None, rest[0]
     word_id = int(rest[0]) if rest else None
     return action, word_id, rest[1] if len(rest) > 1 else None
@@ -42,6 +45,18 @@ def _search_row(searching: bool) -> list[InlineKeyboardButton]:
             InlineKeyboardButton(t("button.show_all"), callback_data=callback(SHOW_ALL)),
         ]
     return [InlineKeyboardButton(t("button.search"), callback_data=callback(SEARCH))]
+
+
+def folders_keyboard(counts: dict[Stage, int]) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(
+        f"{stage.icon} {t(f'words.stage.{stage}')} ({counts.get(stage, 0)})",
+        callback_data=callback(STAGE, arg=stage),
+    )] for stage in Stage]
+    rows.append([
+        InlineKeyboardButton(t("button.all_words"), callback_data=callback(SHOW_ALL)),
+        *_search_row(searching=False),
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 def list_keyboard(word_ids: list[int], page: int, pages: int, searching: bool = False) -> InlineKeyboardMarkup:
@@ -59,7 +74,10 @@ def list_keyboard(word_ids: list[int], page: int, pages: int, searching: bool = 
     if navigation:
         rows.append(navigation)
 
-    rows.append(_search_row(searching))
+    rows.append([
+        *_search_row(searching),
+        InlineKeyboardButton(t("button.folders"), callback_data=callback(FOLDERS)),
+    ])
     return InlineKeyboardMarkup(rows)
 
 

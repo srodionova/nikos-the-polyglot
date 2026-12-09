@@ -11,7 +11,7 @@ from language_learning_bot.i18n import DEFAULT_LANGUAGE, lines, t
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.repositories.users import UserRepository
-from language_learning_bot.services.review.modes import FILL_GAP_FROM_DAYS, TYPING_FROM_DAYS
+from language_learning_bot.services.review.modes import TYPING_FROM_DAYS
 
 
 def info_text(language: LanguageProfile, ask_ai: bool, ui: str = DEFAULT_LANGUAGE) -> str:
@@ -24,7 +24,6 @@ def info_text(language: LanguageProfile, ask_ai: bool, ui: str = DEFAULT_LANGUAG
         "info.reviewing",
         ui=ui,
         language=t(f"language.{language.code}", ui=ui).capitalize(),
-        gap_days=FILL_GAP_FROM_DAYS,
         typing_days=TYPING_FROM_DAYS,
         new_per_day=settings.new_cards_per_day,
         forms_per_day=settings.new_forms_per_day,

@@ -39,6 +39,8 @@ class QuizMode(StrEnum):
     TYPING = "typing"
     FORM = "form"  # type a grammar form of the word: forms cards, and practice
     DICTATION = "dictation"  # practice only: type the word you hear
+    SPELLING = "spelling"
+    SPELLING_HARD = "spelling_hard"
 
 
 class Confidence(IntEnum):

@@ -1,5 +1,6 @@
 """/vocabulary: browse, search, edit and delete saved words."""
 
+from collections import Counter
 from html import escape
 
 from sqlalchemy.exc import IntegrityError
@@ -31,11 +32,12 @@ from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
 from language_learning_bot.services.review.modes import short_translation
 from language_learning_bot.services.review.scheduler import format_interval
-from language_learning_bot.services.stats import word_stage
+from language_learning_bot.services.stats import Stage, word_stage
 
 PAGE_SIZE = 10
 
 QUERY_KEY = "list_query"         # in user_data: current /vocabulary search, or None
+FOLDER_KEY = "list_folder"       # a Stage, "all", or absent on the folder menu
 PAGE_KEY = "list_page"           # in user_data: page to return to
 EDITING_KEY = "editing_saved"    # in user_data: (word_id, field key, prompt message id)
 SEARCHING_KEY = "list_searching"  # in user_data: id of the "send a word" prompt message
@@ -48,6 +50,7 @@ async def list_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     context.user_data.pop(SEARCHING_KEY, None)
+    context.user_data.pop(FOLDER_KEY, None)
     context.user_data[QUERY_KEY] = " ".join(context.args).strip() or None
     context.user_data[PAGE_KEY] = 0
 
@@ -76,7 +79,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
         return
 
-    if action == kb.SHOW_ALL:
+    if action in (kb.SHOW_ALL, kb.FOLDERS, kb.STAGE):
+        context.user_data.pop(FOLDER_KEY, None)
+        if action == kb.STAGE:
+            context.user_data[FOLDER_KEY] = Stage(arg)
+        elif action == kb.SHOW_ALL:
+            context.user_data[FOLDER_KEY] = "all"
         context.user_data[QUERY_KEY] = None
         context.user_data[PAGE_KEY] = 0
         html, keyboard = await _list_screen(context, user, page=0)
@@ -228,45 +236,60 @@ async def _list_screen(
 
     language = STUDY_LANGUAGES[user.study_language]
     search = context.user_data.get(QUERY_KEY)
+    folder = context.user_data.get(FOLDER_KEY)
 
     async with SessionLocal() as session:
         words = await WordRepository(session).list_all(user.id, language.code)
 
-    if search:
-        words = [word for word in words if _matches(word, search, language)]
-
     lines = [notice, ""] if notice else []
+    staged_words = [(word, word_stage(word.review_cards)) for word in words]
 
-    if not words:
+    if search:
+        staged_words = [(word, stage) for word, stage in staged_words if _matches(word, search, language)]
+    elif folder is None:
+        lines.append(t("words.title", count=len(words)))
+        if not words:
+            lines.extend(["", t("common.empty_list")])
+        return "\n".join(lines), kb.folders_keyboard(Counter(stage for _, stage in staged_words))
+    elif isinstance(folder, Stage):
+        staged_words = [(word, stage) for word, stage in staged_words if stage == folder]
+
+    if not staged_words:
         if search:
             lines.append(t("words.nothing_found", search=escape(search)))
             return "\n".join(lines), kb.no_results_keyboard()
-        lines.append(t("common.empty_list"))
-        return "\n".join(lines), None
+        if isinstance(folder, Stage):
+            lines.append(t("words.empty_folder", stage=t(f"words.stage.{folder}")))
+        else:
+            lines.append(t("common.empty_list"))
+        context.user_data[PAGE_KEY] = 0
+        return "\n".join(lines), kb.list_keyboard([], 0, 1)
 
-    pages = (len(words) + PAGE_SIZE - 1) // PAGE_SIZE
+    count = len(staged_words)
+    pages = (count + PAGE_SIZE - 1) // PAGE_SIZE
     page = min(max(page, 0), pages - 1)
     context.user_data[PAGE_KEY] = page
-    shown = words[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+    shown = staged_words[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
     if search:
-        lines.append(t("words.found", search=escape(search), count=len(words)))
+        lines.append(t("words.found", search=escape(search), count=count))
+    elif isinstance(folder, Stage):
+        lines.append(f"{folder.icon} <b>{t(f'words.stage.{folder}')}</b> ({count})")
     else:
-        lines.append(t("words.title", count=len(words)))
+        lines.append(t("words.title", count=count))
     if pages > 1:
         lines[-1] += " · " + t("words.page", page=page + 1, pages=pages)
     lines.append("")
 
-    for number, word in enumerate(shown, start=1):
+    for number, (word, stage) in enumerate(shown, start=1):
         card = CardData.from_word(word)
-        icon = word_stage(word.review_cards).icon
         lines.append(
-            f"{number}. {icon} <b>{escape(language.headword(card))}</b>"
+            f"{number}. {stage.icon} <b>{escape(language.headword(card))}</b>"
             f" — {escape(short_translation(card.translation))}"
         )
 
     lines += ["", f"<i>{t('words.tap_number')}</i>"]
-    return "\n".join(lines), kb.list_keyboard([word.id for word in shown], page, pages, searching=bool(search))
+    return "\n".join(lines), kb.list_keyboard([word.id for word, _ in shown], page, pages, searching=bool(search))
 
 
 def _word_screen(user: User, word: Word, notice: str | None = None) -> tuple[str, InlineKeyboardMarkup]:

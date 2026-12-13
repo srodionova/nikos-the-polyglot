@@ -9,6 +9,7 @@ load_dotenv()
 class Settings:
     bot_token: str = os.getenv("BOT_TOKEN", "")
     database_url: str = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///bot.db")
+    bot_concurrent_updates: int = int(os.getenv("BOT_CONCURRENT_UPDATES", "4"))
 
     # Where cards come from: "dictionary" (offline Wiktionary data) or "agent" (Codex CLI)
     card_source: str = os.getenv("CARD_SOURCE", "dictionary")
@@ -25,7 +26,17 @@ class Settings:
     # Answers in one /review session; if more words are due, the bot offers another batch
     review_session_size: int = int(os.getenv("REVIEW_SESSION_SIZE", "50"))
 
-    # Card generation with the Codex CLI (CARD_SOURCE=agent)
+    # Text generation backend, shared by cards, bundles and AI practice
+    ai_backend: str = os.getenv("AI_BACKEND", "codex")
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    ai_allowed_user_ids: frozenset[int] = frozenset(
+        int(user_id) for user_id in os.getenv("AI_ALLOWED_USER_IDS", "").split(",") if user_id.strip()
+    )
+    ai_background_user_id: int = int(os.getenv("AI_BACKGROUND_USER_ID") or "0")
+    ai_daily_limit: int = int(os.getenv("AI_DAILY_LIMIT", "100"))
+    ai_global_daily_limit: int = int(os.getenv("AI_GLOBAL_DAILY_LIMIT", "1000"))
+    ai_concurrency: int = int(os.getenv("AI_CONCURRENCY", "2"))
+    ai_usage_db: str = os.getenv("AI_USAGE_DB", "ai-usage.db")
     codex_executable: str = os.getenv("CODEX_EXECUTABLE", "")
     card_model: str = os.getenv("CARD_MODEL", "gpt-6-luna")
     card_effort: str = os.getenv("CARD_EFFORT", "low")

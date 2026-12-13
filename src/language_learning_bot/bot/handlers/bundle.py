@@ -18,6 +18,7 @@ from telegram import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, 
 from telegram.constants import ChatAction, ParseMode
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
+from language_learning_bot.bot.decks import DeckSnapshot, deck_snapshot, same_deck_revision
 from language_learning_bot.bot.handlers.add_word import GENERATOR_KEY
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal
@@ -31,6 +32,7 @@ from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.bundles import MAX_SIZE, Bundle, BundleSource, build_bundle, bundle_size
 from language_learning_bot.services.cards.generator import CardGenerationError
 from language_learning_bot.services.cards.models import CardData
+from language_learning_bot.services.cards.openai_api import ai_allowed
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,7 @@ class PendingBundle:
     title: str
     rows: list[Row]
     cards: list[CardData]  # the words not saved yet
+    deck: DeckSnapshot
     selected: set[int] = field(default_factory=set)
     page: int = 0
     # The preview's messages, the last one with the keyboard, and the text each shows now
@@ -93,6 +96,9 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if source is None:
         await update.message.reply_text(t("bundle.needs_ai"))
         return
+    if not ai_allowed(user.telegram_id):
+        await update.message.reply_text(t("ai.not_allowed"))
+        return
 
     topic = " ".join(context.args).strip()
     if not topic:
@@ -101,6 +107,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     language = STUDY_LANGUAGES[user.study_language]
     native = NATIVE_LANGUAGES[user.native_language]
+    deck = deck_snapshot(user, context.user_data)
     size = bundle_size(topic)
 
     status = await update.message.reply_text(
@@ -111,9 +118,10 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     try:
         response = await source.word_list(topic, size, language, native)
-    except CardGenerationError:
-        logger.exception("Bundle generation failed for %r", topic)
-        await status.edit_text(t("bundle.failed"))
+    except CardGenerationError as error:
+        if not error.message_key:
+            logger.warning("Bundle generation failed (%s)", type(error).__name__)
+        await status.edit_text(t(error.message_key or "bundle.failed"))
         return
 
     generator = context.bot_data.get(GENERATOR_KEY)
@@ -126,7 +134,7 @@ async def bundle_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     new_cards = await unsaved_cards(user, bundle.cards)
-    await show_preview(status, context, language, bundle, new_cards, new_list_name=bundle.title)
+    await show_preview(status, context, language, bundle, new_cards, deck, new_list_name=bundle.title)
 
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -135,7 +143,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     all_pending = context.user_data.get(BUNDLES_KEY, {})
     pending: PendingBundle | None = all_pending.get(bundle_id)
 
-    if pending is None:
+    user = await _load_user(query.from_user.id)
+    if pending is None or user is None or pending.deck != deck_snapshot(user, context.user_data):
+        all_pending.pop(bundle_id, None)
         # Already handled, or the bot restarted since the preview
         await query.answer()
         await query.edit_message_reply_markup(reply_markup=None)
@@ -171,7 +181,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.edit_message_text(f"{text}\n\n<i>{t('bundle.not_added')}</i>", parse_mode=ParseMode.HTML)
         return
 
-    user = await _load_user(query.from_user.id)
     chosen = [card for index, card in enumerate(pending.cards) if index in pending.selected]
     added, total = await _add_all(user, chosen)
     lines = [text, ""]
@@ -216,12 +225,16 @@ async def show_preview(
     language: LanguageProfile,
     bundle: Bundle,
     new_cards: list[CardData],
+    deck: DeckSnapshot,
     list_id: int | None = None,
     new_list_name: str | None = None,
 ) -> None:
     """A checklist of the bundle's words: new ones ticked, with number keys to untick them.
     With `list_id` or `new_list_name`, adding also puts the words (new and saved) in that list."""
 
+    if not same_deck_revision(deck, context.user_data):
+        await status.edit_text(t("bundle.expired"))
+        return
     new_keys = {(card.lemma, card.part_of_speech) for card in new_cards}
     # Saved new cards in preview order; the dictionary may give the same word twice
     cards = [card for card in bundle.cards if (card.lemma, card.part_of_speech) in new_keys]
@@ -233,7 +246,7 @@ async def show_preview(
             index, new_count = new_count, new_count + 1
         rows.append(Row(language.headword(card), card.translation, index, card))
     pending = PendingBundle(
-        bundle.title, rows, cards, selected=set(range(len(cards))), list_id=list_id, new_list_name=new_list_name,
+        bundle.title, rows, cards, deck, selected=set(range(len(cards))), list_id=list_id, new_list_name=new_list_name,
     )
 
     chunks = split_lines(_preview_lines(pending))
@@ -394,6 +407,6 @@ async def _load_user(telegram_id: int) -> User | None:
 
 
 handlers = [
-    CommandHandler("bundle", bundle_command),
+    CommandHandler("bundle", bundle_command, block=False),
     CallbackQueryHandler(on_callback, pattern=f"^{BUNDLE_PREFIX}"),
 ]

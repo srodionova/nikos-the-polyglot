@@ -251,9 +251,11 @@ async def test_spelling_wrong_order_shows_correct_spelling(sessionmaker, context
     assert "Correct: 0 / 1" in screen(finished)
 
 
-async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):
+async def test_typing_round_scores_and_changes_nothing(sessionmaker, context, monkeypatch):
     await add_words(sessionmaker, "γράφω", "τρώω")
     before = await schedule_snapshot(sessionmaker)
+    load_queue = AsyncMock(side_effect=AssertionError("Practice must not rebuild the due queue"))
+    monkeypatch.setattr(review, "load_queue", load_queue)
 
     query = await start_practice(context, PracticeMode.TYPING)
     assert "Practice · 1 / 2" in screen(query)
@@ -276,6 +278,7 @@ async def test_typing_round_scores_and_changes_nothing(sessionmaker, context):
     assert "Correct: 1 / 2" in screen(query)
     assert await logs(sessionmaker) == []
     assert await schedule_snapshot(sessionmaker) == before
+    load_queue.assert_not_awaited()
 
 
 async def test_multiple_choice_round(sessionmaker, context):
@@ -550,3 +553,19 @@ async def test_stop_practice(sessionmaker, context):
 
     assert "Practice stopped" in screen(query)
     assert review.SESSION_KEY not in context.user_data
+
+
+async def test_failed_synthesis_does_not_show_a_silent_dictation_question(sessionmaker, context, monkeypatch):
+    await add_words(sessionmaker, "γράφω")
+    monkeypatch.setattr(review.audio, "available", lambda language: True)
+
+    async def fail(*args):
+        raise review.audio.AudioError("could not synthesize")
+
+    monkeypatch.setattr(review.audio, "speech", fail)
+
+    query = await start_practice(context, PracticeMode.DICTATION)
+
+    assert "Couldn't make the audio" in query.edit_message_text.await_args.args[0]
+    assert review.SESSION_KEY not in context.user_data
+    context.bot.send_voice.assert_not_awaited()

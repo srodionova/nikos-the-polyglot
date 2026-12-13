@@ -29,16 +29,18 @@ from telegram.ext import (
 )
 
 from language_learning_bot.bot.keyboards import add_word as kb
+from language_learning_bot.bot.decks import DeckSnapshot, deck_snapshot, same_deck_revision
+from language_learning_bot.bot.updates import get_update_user
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
 from language_learning_bot.languages.base import InvalidEdit, InvalidInput
 from language_learning_bot.models.user import User
 from language_learning_bot.repositories.missing_words import MissingWordRepository
-from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.generator import CardGenerationError, CardGenerator
 from language_learning_bot.services.cards.models import CardData
+from language_learning_bot.services.cards.openai_api import ai_allowed
 from language_learning_bot.services.dictionary.generator import word_count
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ class Draft:
 
     text: str
     candidates: list[CardData]
+    deck: DeckSnapshot
     position: int = 0
     # Shown above the preview, e.g. "closest match" for a typo; not part of the card
     notice: str | None = None
@@ -92,7 +95,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = update.message.text.strip()
 
     async with SessionLocal() as session:
-        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+        user = await get_update_user(session, update.effective_user.id)
 
     if user is None or not user.is_onboarded:
         await update.message.reply_text(t("common.setup_first"))
@@ -103,6 +106,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _apply_edit(update, context, user, editing, text)
         return
 
+    deck = deck_snapshot(user, context.user_data)
     words = split_words(text)
     if not words:
         await update.message.reply_text(t("add.too_long"))
@@ -123,7 +127,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     for word, status in zip(words, statuses):
         if len(word) <= MAX_INPUT_LENGTH:
-            await _generate_preview(status, context, user, word)
+            await _generate_preview(status, context, user, word, deck)
 
 
 def split_words(text: str) -> list[str]:
@@ -150,8 +154,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     async with SessionLocal() as session:
-        user = await UserRepository(session).get_by_telegram_id(query.from_user.id)
+        user = await get_update_user(session, query.from_user.id)
 
+    if user is None or draft.deck != deck_snapshot(user, context.user_data):
+        _drafts(context).pop(draft_id, None)
+        await query.message.reply_text(t("add.expired"))
+        return
     language = STUDY_LANGUAGES[user.study_language]
 
     if draft.failure is not None:
@@ -164,7 +172,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if action == kb.RETRY_GENERATION:
             await query.edit_message_text(t("add.retrying", text=draft.text))
             await _generate_preview(
-                query.message, context, user, draft.text, draft_id=draft_id,
+                query.message, context, user, draft.text, draft.deck, draft_id=draft_id,
                 previous=failure.previous, feedback=failure.feedback, generator_key=failure.generator_key,
             )
         elif draft.candidates:
@@ -189,15 +197,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         case kb.REGENERATE:
             await query.edit_message_text(t("add.regenerating", text=escape(draft.text)), parse_mode=ParseMode.HTML)
             await _generate_preview(
-                query.message, context, user, draft.text, draft_id=draft_id, generator_key=draft.generator_key,
+                query.message, context, user, draft.text, draft.deck, draft_id=draft_id, generator_key=draft.generator_key,
             )
 
         case kb.ASK_AGENT:
+            if not _can_ask_agent(context, user):
+                await query.message.reply_text(t("ai.not_allowed"))
+                return
             await query.edit_message_text(
                 t("add.asking_ai", text=escape(draft.text)), parse_mode=ParseMode.HTML,
             )
             await _generate_preview(
-                query.message, context, user, draft.text, draft_id=draft_id, generator_key=FALLBACK_KEY,
+                query.message, context, user, draft.text, draft.deck, draft_id=draft_id, generator_key=FALLBACK_KEY,
             )
 
         case kb.SKIP_AGENT:
@@ -272,7 +283,8 @@ async def _apply_edit(
     message = update.message
 
     draft: Draft | None = _drafts(context).get(draft_id)
-    if draft is None:
+    if draft is None or draft.deck != deck_snapshot(user, context.user_data):
+        _drafts(context).pop(draft_id, None)
         await message.reply_text(t("add.expired"))
         return
 
@@ -298,7 +310,7 @@ async def _apply_edit(
         await _show_preview(status, context, user, draft_id, draft)
     else:
         await _generate_preview(
-            status, context, user, draft.text,
+            status, context, user, draft.text, draft.deck,
             draft_id=draft_id, previous=draft.card, feedback=text, generator_key=draft.generator_key,
         )
 
@@ -308,6 +320,7 @@ async def _generate_preview(
     context: ContextTypes.DEFAULT_TYPE,
     user: User,
     text: str,
+    deck: DeckSnapshot,
     draft_id: str | None = None,
     previous: CardData | None = None,
     feedback: str | None = None,
@@ -315,8 +328,12 @@ async def _generate_preview(
 ) -> None:
     """Find or generate cards for `text` and replace `status` with a preview (or an error)."""
 
-    language = STUDY_LANGUAGES[user.study_language]
-    native = NATIVE_LANGUAGES[user.native_language]
+    if not same_deck_revision(deck, context.user_data):
+        await status.edit_text(t("add.expired"))
+        return
+    study, native_code, _ = deck
+    language = STUDY_LANGUAGES[study]
+    native = NATIVE_LANGUAGES[native_code]
 
     await status.chat.send_action(ChatAction.TYPING)
 
@@ -324,10 +341,13 @@ async def _generate_preview(
     try:
         lookup = await generator.generate(text, language, native, previous=previous, feedback=feedback)
     except InvalidInput as error:
-        if generator_key == GENERATOR_KEY and word_count(text) > 1 and context.bot_data.get(FALLBACK_KEY) is not None:
+        if not same_deck_revision(deck, context.user_data):
+            await status.edit_text(t("add.expired"))
+            return
+        if generator_key == GENERATOR_KEY and word_count(text) > 1 and _can_ask_agent(context, user):
             # The dictionary has few set phrases (Greek ones especially): no point offering the button
             await status.edit_text(t("add.asking_ai", text=escape(text)), parse_mode=ParseMode.HTML)
-            await _generate_preview(status, context, user, text, draft_id=draft_id, generator_key=FALLBACK_KEY)
+            await _generate_preview(status, context, user, text, deck, draft_id=draft_id, generator_key=FALLBACK_KEY)
             return
 
         reply = f"🤔 {escape(error.message)}"
@@ -339,35 +359,42 @@ async def _generate_preview(
                 await MissingWordRepository(session).record(user.id, language.code, text)
             reply += "\n\n" + t("add.saved_to_missing")
 
-            if context.bot_data.get(FALLBACK_KEY) is not None:
+            if same_deck_revision(deck, context.user_data) and _can_ask_agent(context, user):
                 # Offer the fallback; the pending draft remembers the text for the button
                 draft_id = draft_id or uuid.uuid4().hex[:8]
                 _store_draft(context, draft_id, Draft(
-                    text=text, candidates=[], generator_key=FALLBACK_KEY, missing_recorded=True,
+                    text=text, candidates=[], deck=deck, generator_key=FALLBACK_KEY, missing_recorded=True,
                 ))
                 reply += "\n" + t("add.ask_ai_now")
                 keyboard = kb.not_found_keyboard(draft_id)
 
         await status.edit_text(reply, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
-    except CardGenerationError:
-        logger.exception("Card generation failed for %r", text)
+    except CardGenerationError as error:
+        if not same_deck_revision(deck, context.user_data):
+            await status.edit_text(t("add.expired"))
+            return
+        if not error.message_key:
+            logger.warning("Card generation failed (%s)", type(error).__name__)
         draft = _drafts(context).pop(draft_id, None) if draft_id is not None else None
         if draft is None:
-            draft = Draft(text=text, candidates=[], generator_key=generator_key)
+            draft = Draft(text=text, candidates=[], deck=deck, generator_key=generator_key)
         draft.failure = FailedGeneration(generator_key, previous, feedback)
         # Give each failure fresh buttons so taps from an earlier attempt expire.
         failure_id = uuid.uuid4().hex[:8]
         _store_draft(context, failure_id, draft)
-        await status.edit_text(t("add.failed"), reply_markup=kb.generation_failed_keyboard(failure_id))
+        await status.edit_text(t(error.message_key or "add.failed"), reply_markup=kb.generation_failed_keyboard(failure_id))
         return
 
     # Described now (dictionary rebuilt, or the agent did it): no longer missing
     async with SessionLocal() as session:
         await MissingWordRepository(session).resolve(user.id, language.code, text)
 
+    if not same_deck_revision(deck, context.user_data):
+        await status.edit_text(t("add.expired"))
+        return
     draft_id = draft_id or uuid.uuid4().hex[:8]
-    draft = Draft(text=text, candidates=lookup.cards, notice=lookup.notice, generator_key=generator_key)
+    draft = Draft(text=text, candidates=lookup.cards, deck=deck, notice=lookup.notice, generator_key=generator_key)
     _store_draft(context, draft_id, draft)
 
     await _show_preview(status, context, user, draft_id, draft)
@@ -412,7 +439,7 @@ async def _show_preview(
         # that matches another word); the AI can look up exactly what was typed
         can_ask_agent=(
             not draft.without_ai and draft.generator_key == GENERATOR_KEY
-            and context.bot_data.get(FALLBACK_KEY) is not None
+            and _can_ask_agent(context, user)
         ),
     )
     if keyboard is None:
@@ -430,7 +457,8 @@ async def _save(
     draft: Draft,
 ) -> None:
 
-    language = STUDY_LANGUAGES[user.study_language]
+    study, native, _ = draft.deck
+    language = STUDY_LANGUAGES[study]
     card = draft.card
 
     async with SessionLocal() as session:
@@ -439,7 +467,7 @@ async def _save(
             await repo.create(
                 user_id=user.id,
                 language=language.code,
-                native_language=user.native_language,
+                native_language=native,
                 lemma=card.lemma,
                 part_of_speech=card.part_of_speech,
                 translation=card.translation,
@@ -476,6 +504,10 @@ async def _remove_keyboard(context: ContextTypes.DEFAULT_TYPE, chat_id: int, mes
 
 def _generator(context: ContextTypes.DEFAULT_TYPE, key: str = GENERATOR_KEY) -> CardGenerator:
     return context.bot_data[key]
+
+
+def _can_ask_agent(context: ContextTypes.DEFAULT_TYPE, user: User) -> bool:
+    return context.bot_data.get(FALLBACK_KEY) is not None and ai_allowed(user.telegram_id)
 
 
 def _drafts(context: ContextTypes.DEFAULT_TYPE) -> dict[str, Draft]:

@@ -12,6 +12,7 @@ from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.languages.base import LanguageProfile
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.review.modes import TYPING_FROM_DAYS
+from language_learning_bot.services.cards.openai_api import ai_allowed
 
 
 def info_text(language: LanguageProfile, ask_ai: bool, ui: str = DEFAULT_LANGUAGE) -> str:
@@ -43,7 +44,7 @@ async def info(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     onboarded = user is not None and user.is_onboarded
     language = STUDY_LANGUAGES[user.study_language] if onboarded else next(iter(STUDY_LANGUAGES.values()))
 
-    ask_ai = context.bot_data.get(FALLBACK_KEY) is not None
+    ask_ai = context.bot_data.get(FALLBACK_KEY) is not None and ai_allowed(update.effective_user.id)
     html = info_text(language, ask_ai, (user and user.native_language) or DEFAULT_LANGUAGE)
     await update.message.reply_text(html, parse_mode=ParseMode.HTML)
 

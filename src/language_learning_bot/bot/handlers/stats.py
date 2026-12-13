@@ -6,12 +6,12 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, ContextTypes
 
+from language_learning_bot.bot.updates import get_update_user
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.i18n import t
 from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.repositories.reviews import ReviewRepository
-from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.review.due import load_queue
 from language_learning_bot.services.stats import Stage, Stats, compute_stats
 
@@ -21,7 +21,7 @@ HISTORY_DAYS = 400
 
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     async with SessionLocal() as session:
-        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+        user = await get_update_user(session, update.effective_user.id)
 
         if user is None or not user.is_onboarded:
             await update.message.reply_text(t("common.setup_first"))
@@ -31,7 +31,7 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         now = utcnow()
         repo = ReviewRepository(session)
         cards, queue = await load_queue(repo, user, language.code, now)
-        reviews = await repo.reviews_since(user.id, language.code, now - timedelta(days=HISTORY_DAYS))
+        reviews = await repo.reviews_per_day(user.id, language.code, now - timedelta(days=HISTORY_DAYS), user.tz)
         leeches = await repo.count_leeches(user.id, language.code)
         sure_answers, sure_right = await repo.sure_answers(user.id, language.code)
 

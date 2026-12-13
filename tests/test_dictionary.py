@@ -1,5 +1,6 @@
 """Importer + store + generator on a tiny kaikki.org-shaped sample."""
 
+import asyncio
 import gzip
 import json
 import sqlite3
@@ -466,3 +467,10 @@ async def test_english_input_without_translation_index(store):
     with pytest.raises(InvalidInput) as raised:
         await generator.generate("write", greek, NATIVE_LANGUAGES["en"])
     assert "uv run import-dictionary el" in raised.value.message
+
+
+async def test_concurrent_dictionary_reads_keep_results_separate(store):
+    words = ["γράφω", "not in dictionary"] * 32
+    results = await asyncio.gather(*(asyncio.to_thread(store.lookup, word) for word in words))
+    for word, matches in zip(words, results, strict=True):
+        assert [match.card.lemma for match in matches] == (["γράφω"] if word == "γράφω" else [])

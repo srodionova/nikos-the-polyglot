@@ -1,10 +1,15 @@
 from typing import Any
 
-from sqlalchemy import func, select
+import fsrs
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only, raiseload, selectinload
 
-from language_learning_bot.models.review import Direction, ReviewCard
+from language_learning_bot.models.review import WORD_DIRECTIONS, Direction, ReviewCard
 from language_learning_bot.models.word import PartOfSpeech, Word
+from language_learning_bot.services.stats import MATURE_DAYS, Stage
+
+_SUMMARY_FIELDS = (Word.lemma, Word.part_of_speech, Word.translation, Word.forms)
 
 
 class WordRepository:
@@ -134,6 +139,75 @@ class WordRepository:
         await self.session.commit()
 
         return word
+
+    async def distractor_words(self, user_id: int, language: str, exclude: int) -> list[Word]:
+        result = await self.session.scalars(
+            select(Word)
+            .options(load_only(*_SUMMARY_FIELDS), raiseload(Word.review_cards))
+            .where(Word.user_id == user_id, Word.language == language, Word.id != exclude)
+        )
+        return list(result)
+
+    async def vocabulary_rows(
+        self, user_id: int, language: str, *, offset: int = 0, limit: int | None = None,
+    ) -> list[Word]:
+        result = await self.session.scalars(
+            select(Word)
+            .options(
+                load_only(*_SUMMARY_FIELDS),
+                selectinload(Word.review_cards.and_(ReviewCard.direction.in_(WORD_DIRECTIONS)))
+                .load_only(ReviewCard.direction, ReviewCard.last_review, ReviewCard.state, ReviewCard.stability),
+            )
+            .where(Word.user_id == user_id, Word.language == language)
+            .order_by(Word.created_at.desc(), Word.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        return list(result)
+
+    @staticmethod
+    def _vocabulary_stages(user_id: int, language: str):
+        reviewed = ReviewCard.last_review.is_not(None)
+        in_review = and_(reviewed, ReviewCard.state == fsrs.State.Review.value)
+        total = func.count(ReviewCard.id)
+        stage = case(
+            (func.count(ReviewCard.id).filter(reviewed) == 0, Stage.NEW.value),
+            (func.count(ReviewCard.id).filter(in_review) < total, Stage.LEARNING.value),
+            (func.count(ReviewCard.id).filter(ReviewCard.stability >= MATURE_DAYS) == total, Stage.MATURE.value),
+            else_=Stage.YOUNG.value,
+        )
+        return (
+            select(Word.id, Word.created_at, stage.label("stage"))
+            .outerjoin(ReviewCard, and_(ReviewCard.word_id == Word.id, ReviewCard.direction.in_(WORD_DIRECTIONS)))
+            .where(Word.user_id == user_id, Word.language == language)
+            .group_by(Word.id, Word.created_at)
+            .subquery()
+        )
+
+    async def vocabulary_stage_counts(self, user_id: int, language: str) -> dict[Stage, int]:
+        stages = self._vocabulary_stages(user_id, language)
+        result = await self.session.execute(select(stages.c.stage, func.count()).group_by(stages.c.stage))
+        return {Stage(stage): count for stage, count in result}
+
+    async def vocabulary_stage_page(
+        self, user_id: int, language: str, stage: Stage, page: int, page_size: int,
+    ) -> tuple[int, int, list[Word]]:
+        stages = self._vocabulary_stages(user_id, language)
+        matching = stages.c.stage == stage.value
+        count = await self.session.scalar(select(func.count()).select_from(stages).where(matching))
+        if not count:
+            return 0, 0, []
+        page = min(max(page, 0), (count - 1) // page_size)
+        result = await self.session.scalars(
+            select(Word)
+            .join(stages, Word.id == stages.c.id)
+            .options(load_only(*_SUMMARY_FIELDS), raiseload(Word.review_cards))
+            .where(matching)
+            .order_by(stages.c.created_at.desc(), stages.c.id.desc())
+            .offset(page * page_size)
+            .limit(page_size)
+        )
+        return count, page, list(result)
 
     async def count(
         self,

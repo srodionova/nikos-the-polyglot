@@ -1,6 +1,5 @@
 """/vocabulary: browse, search, edit and delete saved words."""
 
-from collections import Counter
 from html import escape
 
 from sqlalchemy.exc import IntegrityError
@@ -18,6 +17,7 @@ from telegram.ext import (
 
 from language_learning_bot.bot.handlers.review import SESSION_KEY as REVIEW_SESSION_KEY
 from language_learning_bot.bot.keyboards import words as kb
+from language_learning_bot.bot.updates import get_update_user
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.i18n import t
@@ -26,7 +26,6 @@ from language_learning_bot.languages.base import InvalidEdit, LanguageProfile
 from language_learning_bot.models.review import Direction
 from language_learning_bot.models.user import User
 from language_learning_bot.models.word import Word
-from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
@@ -238,23 +237,33 @@ async def _list_screen(
     search = context.user_data.get(QUERY_KEY)
     folder = context.user_data.get(FOLDER_KEY)
 
-    async with SessionLocal() as session:
-        words = await WordRepository(session).list_all(user.id, language.code)
-
     lines = [notice, ""] if notice else []
-    staged_words = [(word, word_stage(word.review_cards)) for word in words]
+    async with SessionLocal() as session:
+        repo = WordRepository(session)
+        if search:
+            words = await repo.vocabulary_rows(user.id, language.code)
+            needle = normalize(search)
+            matches = [word for word in words if _matches(word, needle, language)]
+            count = len(matches)
+            page, pages = _page_bounds(count, page)
+            shown = [(word, word_stage(word.review_cards)) for word in matches[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]]
+        elif folder is None:
+            counts = await repo.vocabulary_stage_counts(user.id, language.code)
+            lines.append(t("words.title", count=sum(counts.values())))
+            if not counts:
+                lines.extend(["", t("common.empty_list")])
+            return "\n".join(lines), kb.folders_keyboard(counts)
+        elif isinstance(folder, Stage):
+            count, page, words = await repo.vocabulary_stage_page(user.id, language.code, folder, page, PAGE_SIZE)
+            _, pages = _page_bounds(count, page)
+            shown = [(word, folder) for word in words]
+        else:
+            count = await repo.count(user.id, language.code)
+            page, pages = _page_bounds(count, page)
+            words = await repo.vocabulary_rows(user.id, language.code, offset=page * PAGE_SIZE, limit=PAGE_SIZE)
+            shown = [(word, word_stage(word.review_cards)) for word in words]
 
-    if search:
-        staged_words = [(word, stage) for word, stage in staged_words if _matches(word, search, language)]
-    elif folder is None:
-        lines.append(t("words.title", count=len(words)))
-        if not words:
-            lines.extend(["", t("common.empty_list")])
-        return "\n".join(lines), kb.folders_keyboard(Counter(stage for _, stage in staged_words))
-    elif isinstance(folder, Stage):
-        staged_words = [(word, stage) for word, stage in staged_words if stage == folder]
-
-    if not staged_words:
+    if not count:
         if search:
             lines.append(t("words.nothing_found", search=escape(search)))
             return "\n".join(lines), kb.no_results_keyboard()
@@ -265,11 +274,7 @@ async def _list_screen(
         context.user_data[PAGE_KEY] = 0
         return "\n".join(lines), kb.list_keyboard([], 0, 1)
 
-    count = len(staged_words)
-    pages = (count + PAGE_SIZE - 1) // PAGE_SIZE
-    page = min(max(page, 0), pages - 1)
     context.user_data[PAGE_KEY] = page
-    shown = staged_words[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
     if search:
         lines.append(t("words.found", search=escape(search), count=count))
@@ -282,7 +287,7 @@ async def _list_screen(
     lines.append("")
 
     for number, (word, stage) in enumerate(shown, start=1):
-        card = CardData.from_word(word)
+        card = CardData.from_word_summary(word)
         lines.append(
             f"{number}. {stage.icon} <b>{escape(language.headword(card))}</b>"
             f" — {escape(short_translation(card.translation))}"
@@ -324,9 +329,13 @@ def _word_screen(user: User, word: Word, notice: str | None = None) -> tuple[str
     return "\n".join(lines), kb.word_keyboard(word.id)
 
 
-def _matches(word: Word, search: str, language: LanguageProfile) -> bool:
-    needle = normalize(search)
-    card = CardData.from_word(word)
+def _page_bounds(count: int, page: int) -> tuple[int, int]:
+    pages = max(1, (count + PAGE_SIZE - 1) // PAGE_SIZE)
+    return min(max(page, 0), pages - 1), pages
+
+
+def _matches(word: Word, needle: str, language: LanguageProfile) -> bool:
+    card = CardData.from_word_summary(word)
     haystacks = [word.lemma, language.headword(card), word.translation, *_form_strings(word.forms)]
     return any(needle in normalize(text) for text in haystacks)
 
@@ -340,7 +349,7 @@ def _form_strings(forms: dict | str) -> list[str]:
 
 async def _load_user(telegram_id: int) -> User | None:
     async with SessionLocal() as session:
-        return await UserRepository(session).get_by_telegram_id(telegram_id)
+        return await get_update_user(session, telegram_id)
 
 
 # Pending saved-word edits are checked before quiz answers and the add-word flow

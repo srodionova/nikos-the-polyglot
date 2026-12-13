@@ -21,6 +21,7 @@ SPELL_LETTER = "letter"
 SPELL_UNDO = "undo"
 SPELL_CHECK = "check"
 SPELL_ACTIONS = {SPELL_LETTER, SPELL_UNDO, SPELL_CHECK}
+STRIKETHROUGH = "\u0336"
 NEXT = "next"          # after a wrong answer: accept Again and continue
 I_WAS_RIGHT = "right"  # after a typed answer graded wrong: count it as Good
 LISTEN = "listen"      # on an answer: send the word and example as a voice message
@@ -83,16 +84,16 @@ def next_batch_keyboard(size: int, list_id: int | None = None) -> InlineKeyboard
     ])
 
 
-def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:
+def front_keyboard(presentation_id: int, skip_interval: timedelta) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [
-            InlineKeyboardButton(t(key), callback_data=callback(SHOW, card_id, confidence.value))
+            InlineKeyboardButton(t(key), callback_data=callback(SHOW, presentation_id, confidence.value))
             for confidence, key in CONFIDENCE_KEYS.items()
         ],
         [
             InlineKeyboardButton(
                 t("button.skip_interval", interval=format_interval(skip_interval)),
-                callback_data=callback(SKIP, card_id),
+                callback_data=callback(SKIP, presentation_id),
             ),
             *_stop_row(),
         ],
@@ -100,7 +101,7 @@ def front_keyboard(card_id: int, skip_interval: timedelta) -> InlineKeyboardMark
 
 
 def rating_keyboard(
-    card_id: int,
+    presentation_id: int,
     intervals: dict[fsrs.Rating, timedelta],
     *,
     listen: bool = False,
@@ -110,44 +111,44 @@ def rating_keyboard(
         [
             InlineKeyboardButton(
                 f"{emoji} {format_interval(intervals[rating])}",
-                callback_data=callback(RATE, card_id, rating.value),
+                callback_data=callback(RATE, presentation_id, rating.value),
             )
             for rating, emoji in RATING_EMOJI.items()
         ],
-        _stop_row(card_id if listen else None, card_id if hook else None),
+        _stop_row(presentation_id if listen else None, presentation_id if hook else None),
     ])
 
 
-def choice_keyboard(card_id: int, options: list[str]) -> InlineKeyboardMarkup:
+def choice_keyboard(presentation_id: int, options: list[str]) -> InlineKeyboardMarkup:
     # One option per row: translations can be long
     rows = [
-        [InlineKeyboardButton(option, callback_data=callback(CHOOSE, card_id, index))]
+        [InlineKeyboardButton(option, callback_data=callback(CHOOSE, presentation_id, index))]
         for index, option in enumerate(options)
     ]
     rows.append([
-        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, presentation_id)),
         *_stop_row(),
     ])
     return InlineKeyboardMarkup(rows)
 
 
-def typing_keyboard(card_id: int, next_hint: int | None = None) -> InlineKeyboardMarkup:
+def typing_keyboard(presentation_id: int, next_hint: int | None = None) -> InlineKeyboardMarkup:
     buttons = [
-        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, presentation_id)),
         *_stop_row(),
     ]
     if next_hint is not None:
         key = "button.hint" if next_hint == 1 else "button.more_hint"
-        buttons.insert(0, InlineKeyboardButton(t(key), callback_data=callback(HINT, card_id, next_hint)))
+        buttons.insert(0, InlineKeyboardButton(t(key), callback_data=callback(HINT, presentation_id, next_hint)))
     return InlineKeyboardMarkup([buttons])
 
 
-def spelling_keyboard(card_id: int, letters: list[str], selected: list[int], length: int) -> InlineKeyboardMarkup:
+def spelling_keyboard(presentation_id: int, letters: list[str], selected: list[int], length: int) -> InlineKeyboardMarkup:
     full = len(selected) == length
     tiles = [
         InlineKeyboardButton(
-            f"{letter}\u0336" if index in selected else letter,
-            callback_data=callback(SPELL_LETTER, card_id, index),
+            f"{letter}{STRIKETHROUGH}" if index in selected else letter,
+            callback_data=callback(SPELL_LETTER, presentation_id, index),
             style=None if full or index in selected else "primary",
         )
         for index, letter in enumerate(letters)
@@ -155,29 +156,29 @@ def spelling_keyboard(card_id: int, letters: list[str], selected: list[int], len
     rows = [tiles[index:index + 6] for index in range(0, len(tiles), 6)]
     controls = []
     if selected:
-        controls.append(InlineKeyboardButton(t("button.spell_undo"), callback_data=callback(SPELL_UNDO, card_id)))
+        controls.append(InlineKeyboardButton(t("button.spell_undo"), callback_data=callback(SPELL_UNDO, presentation_id)))
     if full:
-        controls.append(InlineKeyboardButton(t("button.spell_check"), callback_data=callback(SPELL_CHECK, card_id)))
+        controls.append(InlineKeyboardButton(t("button.spell_check"), callback_data=callback(SPELL_CHECK, presentation_id)))
     if controls:
         rows.append(controls)
     rows.append([
-        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, card_id)),
+        InlineKeyboardButton(t("button.dont_know"), callback_data=callback(DONT_KNOW, presentation_id)),
         *_stop_row(),
     ])
     return InlineKeyboardMarkup(rows)
 
 
 def after_mistake_keyboard(
-    card_id: int,
+    presentation_id: int,
     *,
     can_override: bool,
     listen: bool = False,
     hook: bool = False,
 ) -> InlineKeyboardMarkup:
-    row = [InlineKeyboardButton(t("button.next"), callback_data=callback(NEXT, card_id))]
+    row = [InlineKeyboardButton(t("button.next"), callback_data=callback(NEXT, presentation_id))]
     if can_override:
-        row.append(InlineKeyboardButton(t("button.i_was_right"), callback_data=callback(I_WAS_RIGHT, card_id)))
-    return InlineKeyboardMarkup([row, _stop_row(card_id if listen else None, card_id if hook else None)])
+        row.append(InlineKeyboardButton(t("button.i_was_right"), callback_data=callback(I_WAS_RIGHT, presentation_id)))
+    return InlineKeyboardMarkup([row, _stop_row(presentation_id if listen else None, presentation_id if hook else None)])
 
 
 def practice_menu_keyboard(list_id: int | None = None, *, has_words: bool = True) -> InlineKeyboardMarkup:

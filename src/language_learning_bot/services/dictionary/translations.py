@@ -8,8 +8,9 @@ simple_translation table has one row per English word:
 """
 
 import re
-import sqlite3
 from pathlib import Path
+
+from language_learning_bot.services.dictionary.readonly import ReadOnlySQLite
 
 # Translations sometimes keep Wiktionary link markup: "[[να είσαι καλά|να 'σαι καλά]]"
 _LINK = re.compile(r"\[\[([^|\]]*)(?:\|[^\]]*)?\]\]")
@@ -19,18 +20,14 @@ _LEADING_TO = re.compile(r"^to\s+", re.IGNORECASE)
 class TranslationIndex:
 
     def __init__(self, path: Path):
-        if not path.exists():
-            raise FileNotFoundError(path)
-
-        # Read-only; lookups run in a worker thread
-        self._connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        self._database = ReadOnlySQLite(path)
 
     def lookup(self, text: str) -> list[str]:
         """Translations of the English `text` ("eat", "to eat"), best first; [] if unknown."""
 
         english = " ".join(_LEADING_TO.sub("", text.strip()).split())
         # Exact case first ("Greece"), then any case ("greece")
-        row = self._connection.execute(
+        rows = self._database.fetch_all(
             """
             SELECT trans_list FROM simple_translation
             WHERE written_rep = ? COLLATE NOCASE
@@ -38,12 +35,12 @@ class TranslationIndex:
             LIMIT 1
             """,
             (english, english),
-        ).fetchone()
-        if row is None:
+        )
+        if not rows:
             return []
 
         words = []
-        for translation in row[0].split(" | "):
+        for translation in rows[0][0].split(" | "):
             word = _LINK.sub(r"\1", translation).strip()
             if word and word not in words:
                 words.append(word)

@@ -96,7 +96,7 @@ async def fill_next_batch(source: LeechSource) -> int:
         response = await source.help(prompt, language, NATIVE_LANGUAGES[first.native_language])
     except CardGenerationError as error:
         # Nothing saved: the same words come up on the next run
-        logger.warning("Help with leeches failed: %s", error)
+        logger.warning("Help with leeches failed (%s)", type(error).__name__)
         return 0
 
     helped = {item.id: item for item in response.words}

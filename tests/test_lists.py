@@ -1,5 +1,6 @@
 """/lists: the repository, the list screens, typed words, and review/practice of one list."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -124,7 +125,7 @@ async def test_list_queue_has_only_its_words_and_no_daily_limit(sessionmaker, mo
 
     assert len(everything.cards) == 1
     assert [card.word.lemma for card in queue.cards] == ["τρώω", "πίνω"]
-    assert len(cards) == 12  # all cards stay available, e.g. for multiple-choice options
+    assert len(cards) == 6  # Other words are fetched separately if a question needs distractors.
 
 
 # --- Telegram flows --------------------------------------------------------------------------
@@ -143,7 +144,16 @@ class FakeGenerator:
 
 
 def make_context(fallback=None, source=None) -> SimpleNamespace:
+    tasks = []
+
+    def create_task(coroutine, **kwargs):
+        task = asyncio.create_task(coroutine)
+        tasks.append(task)
+        return task
+
     return SimpleNamespace(
+        tasks=tasks,
+        application=SimpleNamespace(create_task=create_task),
         user_data={},
         bot_data={
             GENERATOR_KEY: FakeGenerator({"έγραψα": "γράφω", "τρώω": "τρώω", "πίνω": "πίνω"}),
@@ -182,6 +192,7 @@ async def tap(context, action: str, list_id: int | None = None, arg: int | None 
     query.edit_message_text = AsyncMock()
     query.edit_message_reply_markup = AsyncMock()
     await lists.on_callback(SimpleNamespace(callback_query=query), context)
+    await asyncio.gather(*context.tasks)
     return query
 
 
@@ -194,6 +205,7 @@ async def send(context, text: str) -> MagicMock:
     update.message.text = text
     with pytest.raises(ApplicationHandlerStop):
         await lists.on_text(update, context)
+    await asyncio.gather(*context.tasks)
     return update.message
 
 
@@ -378,12 +390,15 @@ async def test_review_a_list(sessionmaker, monkeypatch):
     session = context.user_data[review.SESSION_KEY]
     assert session.list_id == word_list.id
 
-    card_id = session.challenge.card_id
+    presentation_id = session.challenge.presentation_id
     review_query = MagicMock()
-    review_query.data = review_kb.callback(review_kb.RATE, card_id, fsrs.Rating.Easy)
+    review_query.data = review_kb.callback(review_kb.SHOW, presentation_id)
     review_query.from_user.id = TELEGRAM_ID
     review_query.answer = AsyncMock()
     review_query.edit_message_text = AsyncMock()
+    await review.on_callback(SimpleNamespace(callback_query=review_query), context)
+
+    review_query.data = review_kb.callback(review_kb.RATE, session.challenge.presentation_id, fsrs.Rating.Easy)
     await review.on_callback(SimpleNamespace(callback_query=review_query), context)
 
     second = review_query.edit_message_text.await_args.args[0]
@@ -397,9 +412,9 @@ async def test_next_batch_stays_in_the_list(sessionmaker, monkeypatch):
     context = make_context()
     await tap(context, lists.REVIEW, word_list.id)
 
-    card_id = context.user_data[review.SESSION_KEY].challenge.card_id
+    presentation_id = context.user_data[review.SESSION_KEY].challenge.presentation_id
     query = MagicMock()
-    query.data = review_kb.callback(review_kb.SKIP, card_id)
+    query.data = review_kb.callback(review_kb.SKIP, presentation_id)
     query.from_user.id = TELEGRAM_ID
     query.answer = AsyncMock()
     query.edit_message_text = AsyncMock()
@@ -546,3 +561,31 @@ async def test_stale_picker(sessionmaker):
     query = await tap(make_context(), lists.PICK_TOGGLE, word_list.id, ids[0])
 
     assert "out of date" in query.answer.await_args.args[0]
+
+
+async def test_list_generation_releases_the_update_while_ai_is_pending(sessionmaker):
+    word_list = await make_list(sessionmaker, "Food")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return BundleResponse(title="Food", words=[])
+
+    context = make_context(source=SimpleNamespace(word_list=delayed))
+    query = MagicMock()
+    query.data = f"{lists.LISTS_PREFIX}{lists.MORE}:{word_list.id}"
+    query.from_user.id = TELEGRAM_ID
+    query.message = make_message()
+    query.answer = AsyncMock()
+    update = SimpleNamespace(callback_query=query)
+
+    try:
+        await asyncio.wait_for(lists.on_callback(update, context), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await lists.on_callback(update, context)
+        assert len(context.tasks) == 1
+        assert query.answer.await_args.kwargs["show_alert"]
+    finally:
+        release.set()
+        await asyncio.gather(*context.tasks)

@@ -127,7 +127,7 @@ class ExampleFinder:
             )
         except CardGenerationError as error:
             # Not marked as checked: the same words come up on the next run
-            logger.warning("Example sentences failed: %s", error)
+            logger.warning("Example sentences failed (%s)", type(error).__name__)
             return {}, []
 
         return {item.id: item.examples for item in response.words}, batch

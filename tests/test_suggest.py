@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -5,8 +6,10 @@ import openpyxl
 import pytest
 import xlwt
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from telegram import Update
 
-from language_learning_bot.bot.handlers import bundle, suggest
+from language_learning_bot.bot.handlers import bundle, stats, suggest
+from language_learning_bot.bot.updates import LearnerUpdateProcessor
 from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.users import UserRepository
@@ -117,23 +120,36 @@ async def sessionmaker(engine, monkeypatch):
 
 def make_context(levels) -> SimpleNamespace:
     generator = DictionaryCardGenerator({"el": FakeStore()})
+    tasks = []
+
+    def create_task(coroutine, *, update):
+        task = asyncio.create_task(coroutine)
+        tasks.append(task)
+        return task
+
     return SimpleNamespace(
         user_data={},
         bot_data={suggest.LEVELS_KEY: levels, suggest.GENERATOR_KEY: generator},
+        application=SimpleNamespace(create_task=create_task),
+        tasks=tasks,
     )
 
 
-async def tap_level(context, level: str) -> MagicMock:
+def level_update(level: str) -> Update:
     message = MagicMock()
     message.edit_text = AsyncMock()
     message.chat.send_action = AsyncMock()
-    update = MagicMock()
-    update.callback_query.data = suggest.SUGGEST_PREFIX + level
-    update.callback_query.from_user.id = TELEGRAM_ID
-    update.callback_query.message = message
-    update.callback_query.answer = AsyncMock()
-    update.callback_query.edit_message_text = AsyncMock()
+    query = MagicMock(data=suggest.SUGGEST_PREFIX + level, message=message)
+    query.from_user.id = TELEGRAM_ID
+    query.answer = AsyncMock()
+    query.edit_message_text = AsyncMock()
+    return Update(1, callback_query=query)
+
+
+async def tap_level(context, level: str) -> MagicMock:
+    update = level_update(level)
     await suggest.on_callback(update, context)
+    await asyncio.gather(*context.tasks)
     return update.callback_query
 
 
@@ -264,3 +280,57 @@ async def test_phrase_suggestions_fail(sessionmaker, levels):
     query = await tap_level(context, "phrases:A2")
 
     assert "Couldn't make the list" in query.edit_message_text.await_args.args[0]
+
+
+async def test_phrase_generation_releases_the_update_slot_for_stats(sessionmaker, levels, monkeypatch):
+    monkeypatch.setattr(stats, "SessionLocal", sessionmaker)
+    other_learner = TELEGRAM_ID + 1
+    async with sessionmaker() as session:
+        users = UserRepository(session)
+        user = await users.create(other_learner, "other", "Other learner")
+        await users.update(user, study_language="el", native_language="en")
+        await WordRepository(session).create(
+            user_id=user.id, language="el", native_language="en", lemma="γράφω",
+            part_of_speech=PartOfSpeech.VERB, translation="to write",
+        )
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args):
+        started.set()
+        await release.wait()
+        return PHRASES
+
+    context = make_context(levels)
+    context.bot_data[bundle.SOURCE_KEY] = SimpleNamespace(word_list=AsyncMock(side_effect=delayed))
+    processor = LearnerUpdateProcessor(1)
+    phrase_update = level_update("phrases:B1")
+    phrase_task = asyncio.create_task(
+        processor.process_update(phrase_update, suggest.on_callback(phrase_update, context)),
+    )
+    stats_task = None
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        stats_message = MagicMock()
+        stats_message.from_user.id = other_learner
+        stats_message.reply_text = AsyncMock()
+        stats_update = Update(2, message=stats_message)
+        stats_task = asyncio.create_task(
+            processor.process_update(stats_update, stats.stats_command(stats_update, context)),
+        )
+        await asyncio.wait_for(asyncio.shield(stats_task), timeout=1)
+        assert "/review" in stats_message.reply_text.await_args.args[0]
+        assert not context.tasks[0].done()
+
+        duplicate = level_update("phrases:B2")
+        await processor.process_update(duplicate, suggest.on_callback(duplicate, context))
+        assert duplicate.callback_query.answer.await_args.kwargs["show_alert"]
+        context.bot_data[bundle.SOURCE_KEY].word_list.assert_awaited_once()
+    finally:
+        release.set()
+        await phrase_task
+        if stats_task is not None:
+            await stats_task
+        await asyncio.gather(*context.tasks)
+
+    assert "Greek B1: phrases" in phrase_update.callback_query.message.edit_text.await_args.args[0]

@@ -1,6 +1,7 @@
 """Learning statistics. Pure functions over cards and review history."""
 
 from collections import Counter
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
@@ -57,10 +58,22 @@ class Stats:
     streak_days: int               # consecutive days with at least one review, up to today
 
 
+DailyReviews = dict[date, tuple[int, int]]  # day -> (answers, answers other than Again)
+
+
+def summarize_reviews(reviews: Iterable[tuple[datetime, int]], tz: tzinfo) -> DailyReviews:
+    daily: DailyReviews = {}
+    for at, rating in reviews:
+        day = at.astimezone(tz).date()
+        count, correct = daily.get(day, (0, 0))
+        daily[day] = (count + 1, correct + (rating != fsrs.Rating.Again))
+    return daily
+
+
 def compute_stats(
     cards: list[ReviewCard],
     queue: Queue,
-    reviews: list[tuple[datetime, int]],  # (reviewed_at, rating)
+    reviews: DailyReviews,
     now: datetime,
     tz: tzinfo,
 ) -> Stats:
@@ -73,35 +86,35 @@ def compute_stats(
     today = day_start(now, tz)
     tomorrow = day_start(today + timedelta(days=1, hours=12), tz)
     day_after = day_start(tomorrow + timedelta(days=1, hours=12), tz)
-    week_start = day_start(today - timedelta(days=6) + timedelta(hours=12), tz)
+    today_date = today.date()
+    week_start = today_date - timedelta(days=6)
+    today_count = today_right = week_count = week_right = 0
+    for day, (count, correct) in reviews.items():
+        if day >= today_date:
+            today_count += count
+            today_right += correct
+        if day >= week_start:
+            week_count += count
+            week_right += correct
 
     due_tomorrow = sum(
         1 for card in cards
         if card.last_review is not None and tomorrow <= card.due < day_after
     )
 
-    today_ratings = [rating for at, rating in reviews if at >= today]
-    week_ratings = [rating for at, rating in reviews if at >= week_start]
-
     return Stats(
         stages=stages,
         due_now=0 if queue.early else len(queue.cards),
         due_tomorrow=due_tomorrow,
-        reviews_today=len(today_ratings),
-        accuracy_today=_accuracy(today_ratings),
-        reviews_week=len(week_ratings),
-        accuracy_week=_accuracy(week_ratings),
-        streak_days=_streak({at.astimezone(tz).date() for at, _ in reviews}, now.astimezone(tz).date()),
+        reviews_today=today_count,
+        accuracy_today=today_right / today_count if today_count else None,
+        reviews_week=week_count,
+        accuracy_week=week_right / week_count if week_count else None,
+        streak_days=_streak(reviews.keys(), today_date),
     )
 
 
-def _accuracy(ratings: list[int]) -> float | None:
-    if not ratings:
-        return None
-    return sum(1 for rating in ratings if rating != fsrs.Rating.Again) / len(ratings)
-
-
-def _streak(review_days: set[date], today: date) -> int:
+def _streak(review_days: Collection[date], today: date) -> int:
     """Days in a row with reviews. Today without reviews (yet) doesn't break the streak."""
     day = today if today in review_days else today - timedelta(days=1)
     streak = 0

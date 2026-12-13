@@ -1,10 +1,17 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import fsrs
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from language_learning_bot.bot.handlers.stats import render
+from language_learning_bot.models.review import Direction, QuizMode, ReviewLog
+from language_learning_bot.models.word import PartOfSpeech
+from language_learning_bot.repositories.reviews import ReviewRepository
+from language_learning_bot.repositories.users import UserRepository
+from language_learning_bot.repositories.words import WordRepository
 from language_learning_bot.services.review.queue import build_queue
-from language_learning_bot.services.stats import Stage, compute_stats, word_stage
+from language_learning_bot.services.stats import Stage, compute_stats, summarize_reviews, word_stage
 from test_review_queue import LEARN_AHEAD, NOW, make_word, recall, recognition, reviewed
 
 UTC = timezone.utc
@@ -13,7 +20,7 @@ UTC = timezone.utc
 def stats_for(*words, reviews=()):
     cards = [card for word in words for card in word.review_cards]
     queue = build_queue(cards, NOW, 20, LEARN_AHEAD)
-    return compute_stats(cards, queue, list(reviews), NOW, UTC)
+    return compute_stats(cards, queue, summarize_reviews(reviews, UTC), NOW, UTC)
 
 
 def test_word_stages():
@@ -84,3 +91,31 @@ def test_render():
     assert "Due now: <b>2</b> · /review" in text
     assert "Today: no reviews" in text
     assert "Streak" not in text
+
+
+async def test_sql_review_statistics_respect_local_midnight_after_dst_change(engine):
+    tz = ZoneInfo("America/New_York")
+    cutoff = datetime(2026, 3, 9, 4, tzinfo=UTC)  # Local midnight after the shift to daylight time.
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        user = await UserRepository(session).create(321, None, "Test")
+        word = await WordRepository(session).create(
+            user.id, "el", "en", "γράφω", PartOfSpeech.VERB, "write",
+        )
+        cards = {card.direction: card.id for card in word.review_cards}
+        reviews = [
+            (Direction.RECOGNITION, cutoff - timedelta(seconds=1), fsrs.Rating.Good),
+            (Direction.RECOGNITION, cutoff, fsrs.Rating.Again),
+            (Direction.RECALL, cutoff, fsrs.Rating.Good),
+            (Direction.FORMS, cutoff + timedelta(minutes=5), fsrs.Rating.Easy),
+        ]
+        session.add_all([
+            ReviewLog(review_card_id=cards[direction], rating=rating.value, mode=QuizMode.FLASHCARD, reviewed_at=at)
+            for direction, at, rating in reviews
+        ])
+        await session.commit()
+
+        repo = ReviewRepository(session)
+        assert await repo.reviews_per_day(user.id, "el", cutoff - timedelta(days=1), tz) == summarize_reviews(
+            ((at, rating.value) for _, at, rating in reviews), tz,
+        )
+        assert await repo.count_new_introductions(user.id, "el", cutoff) == (1, 1)

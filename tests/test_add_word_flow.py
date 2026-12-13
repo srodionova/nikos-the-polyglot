@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from language_learning_bot.bot.handlers import add_word
 from language_learning_bot.bot.keyboards import add_word as kb
+from language_learning_bot.config import settings
 from language_learning_bot.languages.base import InvalidInput
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.repositories.missing_words import MissingWordRepository
@@ -52,6 +53,8 @@ class FakeGenerator:
 
 @pytest.fixture
 async def sessionmaker(engine, monkeypatch):
+    monkeypatch.setattr(settings, "ai_backend", "codex")
+    monkeypatch.setattr(settings, "ai_allowed_user_ids", frozenset({TELEGRAM_ID}))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(add_word, "SessionLocal", maker)
 
@@ -416,6 +419,22 @@ async def test_not_found_offers_ai_and_skip(sessionmaker):
     assert context.bot_data[add_word.FALLBACK_KEY].calls == []  # nothing asked until the user taps
 
 
+async def test_unlisted_learner_gets_dictionary_without_ai_offer(sessionmaker, monkeypatch):
+    monkeypatch.setattr(settings, "ai_backend", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(settings, "ai_allowed_user_ids", frozenset())
+    agent = FakeAgent()
+    context = make_context(fallback=agent)
+
+    status, _ = await send_word(context, "γράφω")
+    assert "<b>γράφω</b>" in last_text(status)
+    assert "🤖 Ask AI" not in button_labels(status)
+
+    missing, _ = await send_word(context, "κουκουλοφόρος")
+    assert "🤖 Ask AI" not in button_labels(missing)
+    assert agent.calls == []
+
+
 async def test_ask_ai_builds_card_and_clears_missing(sessionmaker):
     agent = FakeAgent()
     context = make_context(fallback=agent)
@@ -616,3 +635,48 @@ async def test_phrase_without_ai_is_saved_for_later(sessionmaker, context):
 
     assert "Ask AI" not in last_text(status)
     assert await missing_words(sessionmaker) == [("κάνω μπάνιο", 1)]
+
+
+async def test_preview_cannot_save_after_a_study_language_change(sessionmaker, context):
+    _, draft_id = await send_word(context, "γράφω")
+    async with sessionmaker() as session:
+        users = UserRepository(session)
+        user = await users.get_by_telegram_id(TELEGRAM_ID)
+        await users.update(user, study_language="en", native_language="ru")
+
+    message = await tap(context, kb.SAVE, draft_id)
+
+    assert "expired" in message.reply_text.await_args.args[0]
+    async with sessionmaker() as session:
+        assert not await WordRepository(session).list_all(user.id, "en")
+        assert not await WordRepository(session).list_all(user.id, "el")
+
+
+async def test_generation_finishing_after_a_language_change_expires(sessionmaker, context):
+    import asyncio
+
+    from language_learning_bot.bot.decks import deck_changed
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    generator = context.bot_data[add_word.GENERATOR_KEY]
+    original = generator.generate
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await original(*args, **kwargs)
+
+    generator.generate = delayed
+    update, status = text_update("γράφω")
+    task = asyncio.create_task(add_word.on_text(update, context))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        deck_changed(context.user_data)
+        deck_changed(context.user_data)  # switched back before generation completed
+    finally:
+        release.set()
+        await task
+
+    assert "expired" in last_text(status)
+    assert not context.user_data.get(add_word.DRAFTS_KEY)

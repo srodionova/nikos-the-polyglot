@@ -27,9 +27,11 @@ from telegram.ext import (
     filters,
 )
 
+from language_learning_bot.bot.decks import DeckSnapshot, deck_snapshot
 from language_learning_bot.bot.handlers import bundle, review
 from language_learning_bot.bot.handlers.add_word import FALLBACK_KEY, GENERATOR_KEY, split_words
 from language_learning_bot.bot.keyboards.review import practice_menu_keyboard
+from language_learning_bot.bot.updates import prepare_in_background
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.db.types import utcnow
 from language_learning_bot.i18n import t
@@ -41,7 +43,7 @@ from language_learning_bot.repositories.reviews import ReviewRepository
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.repositories.word_lists import WordListRepository
 from language_learning_bot.repositories.words import WordRepository
-from language_learning_bot.services.bundles import Bundle, build_bundle
+from language_learning_bot.services.bundles import Bundle, BundleSource, build_bundle
 from language_learning_bot.services.cards.generator import CardGenerationError
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
@@ -75,6 +77,7 @@ CANCEL = "cancel"  # arg: list id to go back to, or none for all lists
 
 # in user_data: what the next text message is for, (kind, list id or None, prompt message id, extra)
 INPUT_KEY = "lists_input"
+_PREPARING_KEY = "list_preparing"
 NAME, RENAMING, ADDING, REMOVING, SEARCHING = "name", "rename", "add", "remove", "search"
 PICKER_KEY = "lists_picker"  # in user_data: the Picker on screen
 
@@ -146,7 +149,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
     async with SessionLocal() as session:
         word_list = await WordListRepository(session).get(list_id, user.id) if list_id is not None else None
-    if word_list is None:
+    if word_list is None or word_list.language != user.study_language:
         await query.answer(t("lists.gone"), show_alert=True)
         html, keyboard = await _all_lists_screen(user)
         await query.edit_message_text(html, parse_mode=ParseMode.HTML, reply_markup=keyboard)
@@ -188,7 +191,18 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             reply_markup=_cancel_keyboard(word_list.id),
         )
     elif action == MORE:
-        await _more_like_this(query, context, user, word_list)
+        source = context.bot_data.get(bundle.SOURCE_KEY)
+        if source is None:
+            await query.answer(t("bundle.needs_ai"), show_alert=True)
+            return
+        if context.user_data.get(_PREPARING_KEY):
+            await query.answer(t("ai.busy"), show_alert=True)
+            return
+        await query.answer()
+        deck = deck_snapshot(user, context.user_data)
+        prepare_in_background(
+            update, context, _PREPARING_KEY, _more_like_this(query, context, user, word_list, deck, source),
+        )
     elif action == WORDS:
         await query.answer()
         await _send_words(query.message, user, word_list)
@@ -250,12 +264,19 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     async with SessionLocal() as session:
         word_list = await WordListRepository(session).get(list_id, user.id)
-    if word_list is None:
+    if word_list is None or word_list.language != user.study_language:
         await update.message.reply_text(t("lists.gone"))
         raise ApplicationHandlerStop
 
     if kind == ADDING:
-        await _add_typed_words(update.message, context, user, word_list, text)
+        if context.user_data.get(_PREPARING_KEY):
+            context.user_data[INPUT_KEY] = pending
+            await update.message.reply_text(t("ai.busy"))
+        else:
+            deck = deck_snapshot(user, context.user_data)
+            prepare_in_background(
+                update, context, _PREPARING_KEY, _add_typed_words(update.message, context, user, word_list, text, deck),
+            )
     elif kind == SEARCHING:
         picker: Picker | None = context.user_data.get(PICKER_KEY)
         if picker is None or picker.list_id != word_list.id:
@@ -428,6 +449,7 @@ async def _add_typed_words(
     user: User,
     word_list: WordList,
     text: str,
+    deck: DeckSnapshot,
 ) -> None:
     """Cards for the typed words, as a checklist; adding puts them (and saved ones) in the list."""
 
@@ -442,7 +464,9 @@ async def _add_typed_words(
         return
 
     new_cards = await bundle.unsaved_cards(user, cards)
-    await bundle.show_preview(status, context, language, Bundle(word_list.name, cards), new_cards, list_id=word_list.id)
+    await bundle.show_preview(
+        status, context, language, Bundle(word_list.name, cards), new_cards, deck, list_id=word_list.id,
+    )
     if not_found:
         await message.reply_text(t("lists.not_found", words=escape(", ".join(not_found))), parse_mode=ParseMode.HTML)
 
@@ -465,8 +489,8 @@ async def _look_up(context: ContextTypes.DEFAULT_TYPE, user: User, words: list[s
                 break
             except InvalidInput:
                 continue
-            except CardGenerationError:
-                logger.exception("Card generation failed for %r", word)
+            except CardGenerationError as error:
+                logger.warning("List card generation failed (%s)", type(error).__name__)
                 continue
         if card is None:
             not_found.append(word)
@@ -487,13 +511,10 @@ async def _remove_numbered(message: Message, user: User, word_list: WordList, wo
     await message.reply_text(f"<i>{removed}</i>\n\n{html}", parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
-async def _more_like_this(query, context: ContextTypes.DEFAULT_TYPE, user: User, word_list: WordList) -> None:
-    source = context.bot_data.get(bundle.SOURCE_KEY)
-    if source is None:
-        await query.answer(t("bundle.needs_ai"), show_alert=True)
-        return
-    await query.answer()
-
+async def _more_like_this(
+    query, context: ContextTypes.DEFAULT_TYPE, user: User, word_list: WordList,
+    deck: DeckSnapshot, source: BundleSource,
+) -> None:
     language = STUDY_LANGUAGES[user.study_language]
     native = NATIVE_LANGUAGES[user.native_language]
     async with SessionLocal() as session:
@@ -510,9 +531,9 @@ async def _more_like_this(query, context: ContextTypes.DEFAULT_TYPE, user: User,
     await status.chat.send_action(ChatAction.TYPING)
     try:
         response = await source.word_list(topic, MORE_SIZE, language, native, lemmas)
-    except CardGenerationError:
-        logger.exception("More words failed for list %s", word_list.id)
-        await status.edit_text(t("bundle.failed"))
+    except CardGenerationError as error:
+        logger.warning("List suggestions failed (%s)", type(error).__name__)
+        await status.edit_text(t(error.message_key or "bundle.failed"))
         return
 
     generator = context.bot_data.get(GENERATOR_KEY)
@@ -525,7 +546,7 @@ async def _more_like_this(query, context: ContextTypes.DEFAULT_TYPE, user: User,
 
     new_cards = await bundle.unsaved_cards(user, more.cards)
     await bundle.show_preview(
-        status, context, language, Bundle(word_list.name, more.cards), new_cards, list_id=word_list.id,
+        status, context, language, Bundle(word_list.name, more.cards), new_cards, deck, list_id=word_list.id,
     )
 
 

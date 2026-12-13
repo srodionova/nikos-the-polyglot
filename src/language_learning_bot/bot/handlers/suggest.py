@@ -8,12 +8,14 @@ import asyncio
 import logging
 import random
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
+from language_learning_bot.bot.decks import DeckSnapshot, deck_snapshot
 from language_learning_bot.bot.handlers.add_word import GENERATOR_KEY
 from language_learning_bot.bot.handlers.bundle import SOURCE_KEY, show_preview, unsaved_cards
+from language_learning_bot.bot.updates import prepare_in_background
 from language_learning_bot.db.session import SessionLocal
 from language_learning_bot.i18n import t
 from language_learning_bot.languages import NATIVE_LANGUAGES, STUDY_LANGUAGES
@@ -33,6 +35,7 @@ LEVELS_KEY = "level_lists"  # in bot_data: language code -> LevelList
 
 SUGGEST_PREFIX = "suggest:"
 PHRASES = "phrases"  # suggest:phrases opens the level choice, suggest:phrases:B1 picks them
+_PREPARING_KEY = "suggest_phrases_preparing"
 
 SUGGESTION_SIZE = 15
 # Picked at random from the next words of the level, so a repeat offers something else
@@ -72,10 +75,15 @@ def _level_rows(prefix: str) -> list[list[InlineKeyboardButton]]:
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
+    choice = query.data.removeprefix(SUGGEST_PREFIX)
+    phrase_request = choice.startswith(f"{PHRASES}:")
+    if phrase_request and context.user_data.get(_PREPARING_KEY):
+        await query.answer(t("ai.busy"), show_alert=True)
+        return
     await query.answer()
 
-    choice = query.data.removeprefix(SUGGEST_PREFIX)
     user = await _load_user(query.from_user.id)
+    deck = deck_snapshot(user, context.user_data)
     language = STUDY_LANGUAGES[user.study_language]
 
     if choice == PHRASES:
@@ -84,8 +92,16 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             reply_markup=InlineKeyboardMarkup(_level_rows(f"{SUGGEST_PREFIX}{PHRASES}:")),
         )
         return
-    if choice.startswith(f"{PHRASES}:"):
-        await _suggest_phrases(query, context, user, choice.removeprefix(f"{PHRASES}:"))
+    if phrase_request:
+        source = context.bot_data.get(SOURCE_KEY)
+        if source is None:
+            await query.edit_message_text(t("bundle.needs_ai"))
+            return
+        level = choice.removeprefix(f"{PHRASES}:")
+        await query.edit_message_text(t("suggest.picking_phrases", level=level))
+        prepare_in_background(
+            update, context, _PREPARING_KEY, _suggest_phrases(query, context, user, level, deck, source),
+        )
         return
 
     level = choice
@@ -115,18 +131,15 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
 
     bundle = Bundle(t("suggest.title", language=_language_name(language.code), level=level), cards)
-    await show_preview(query.message, context, language, bundle, cards)
+    await show_preview(query.message, context, language, bundle, cards, deck)
 
 
-async def _suggest_phrases(query, context: ContextTypes.DEFAULT_TYPE, user: User, level: str) -> None:
-    source: BundleSource | None = context.bot_data.get(SOURCE_KEY)
-    if source is None:
-        await query.edit_message_text(t("bundle.needs_ai"))
-        return
-
+async def _suggest_phrases(
+    query: CallbackQuery, context: ContextTypes.DEFAULT_TYPE, user: User, level: str,
+    deck: DeckSnapshot, source: BundleSource,
+) -> None:
     language = STUDY_LANGUAGES[user.study_language]
     native = NATIVE_LANGUAGES[user.native_language]
-    await query.edit_message_text(t("suggest.picking_phrases", level=level))
     await query.message.chat.send_action(ChatAction.TYPING)
 
     async with SessionLocal() as session:
@@ -136,9 +149,9 @@ async def _suggest_phrases(query, context: ContextTypes.DEFAULT_TYPE, user: User
 
     try:
         response = await source.word_list(PHRASES_TOPIC.format(level=level), SUGGESTION_SIZE, language, native, avoid)
-    except CardGenerationError:
-        logger.exception("Phrase suggestions failed for %s", level)
-        await query.edit_message_text(t("bundle.failed"))
+    except CardGenerationError as error:
+        logger.warning("Phrase suggestions failed (%s)", type(error).__name__)
+        await query.edit_message_text(t(error.message_key or "bundle.failed"))
         return
 
     generator = context.bot_data.get(GENERATOR_KEY)
@@ -150,7 +163,7 @@ async def _suggest_phrases(query, context: ContextTypes.DEFAULT_TYPE, user: User
         return
 
     bundle.title = t("suggest.phrases_title", language=_language_name(language.code), level=level)
-    await show_preview(query.message, context, language, bundle, await unsaved_cards(user, bundle.cards))
+    await show_preview(query.message, context, language, bundle, await unsaved_cards(user, bundle.cards), deck)
 
 
 def _language_name(code: str) -> str:

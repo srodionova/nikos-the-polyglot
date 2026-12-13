@@ -23,6 +23,7 @@ To let learners use the bot in another language, copy `src/language_learning_bot
    DICTIONARY_DIR=data
    NEW_CARDS_PER_DAY=20     # new cards introduced per day (UTC)
    REVIEW_SESSION_SIZE=50   # answers in one /review session
+   BOT_CONCURRENT_UPDATES=4 # maximum Telegram updates processed at once
    HOOK_MODEL=gpt-6-luna  # writes each word's emoji and memory hook
    LEARN_AHEAD_MINUTES=20   # show cards in 1-10 min learning steps early
    CARD_MODEL=gpt-6-luna  # AI card generation, including dictionary fallback
@@ -31,12 +32,33 @@ To let learners use the bot in another language, copy `src/language_learning_bot
    ```
 
    By default cards come from an offline dictionary built from Wiktionary. The bot offers Codex
-   for missing words. With `CARD_SOURCE=agent`, Codex generates every card.
+   for missing words to allowlisted learners. With `CARD_SOURCE=agent`, Codex generates every card.
 
    The bot looks for `codex` on PATH, then in the ChatGPT app in `/Applications` on macOS. If you
    installed the [Codex CLI](https://learn.chatgpt.com/docs/cli) elsewhere, set `CODEX_EXECUTABLE`
    in `.env` to its absolute path. Sign in with ChatGPT as the same user who runs the bot.
    AI features count toward that account's Codex usage limits.
+
+   For a server using the OpenAI API, keep dictionary mode and configure:
+
+   ```dotenv
+   CARD_SOURCE=dictionary
+   AGENT_FALLBACK=true
+   AI_BACKEND=openai
+   OPENAI_API_KEY=your_project_key
+   AI_ALLOWED_USER_IDS=123456789,987654321
+   AI_DAILY_LIMIT=100
+   AI_GLOBAL_DAILY_LIMIT=1000
+   AI_CONCURRENCY=2
+   ```
+
+   The allowlist takes numeric Telegram user IDs. An empty list denies AI requests on both backends.
+   Both backends allow one in-flight request per learner, cap concurrent requests for the
+   bot process, and keep 90 days of daily request counts in `ai-usage.db` (override with `AI_USAGE_DB`).
+   Quotas reset at midnight UTC. The bot reserves quota before starting a backend request, including requests that later fail.
+   Set `AI_ALLOWED_USER_IDS` for Codex too. Optional Codex background jobs require
+   `AI_BACKGROUND_USER_ID` set to an allowlisted ID and count toward that learner's quota.
+   In API mode, AI runs on demand. Scheduled example lookups can still use the local dictionary data.
 
 3. Build the offline dictionary for each language you want to study:
 
@@ -75,6 +97,11 @@ Pending database migrations are applied automatically on startup.
 | `/info` (or `/help`) | What can this bot do? Features and how reviews work |
 
 ## Development
+
+Replay simultaneous dictionary lookups, `/review`, `/vocabulary`, and `/stats` against a temporary
+database and a fake Telegram API with `uv run python scripts/benchmark_bot.py --users 4 25 50 100`.
+Use an existing Greek dictionary. Pass `--words-per-user`, `--history` (reviews per started word),
+and `--telegram-delay-ms` to vary deck size, review history, and simulated Telegram latency.
 
 ```
 uv run pytest                                          # run tests

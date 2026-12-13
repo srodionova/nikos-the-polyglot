@@ -138,6 +138,29 @@ async def test_folders_follow_review_progress_and_keep_navigation(sessionmaker, 
     assert labels(await tap(context, kb.FOLDERS)) == labels(folders)
 
 
+async def test_folders_distinguish_partially_started_and_young_words(sessionmaker, context):
+    learning = await add_word(sessionmaker, "γράφω", "to write")
+    young = await add_word(sessionmaker, "τρώω", "to eat")
+    async with sessionmaker() as session:
+        cards = await session.scalars(select(ReviewCard).where(
+            ReviewCard.word_id.in_((learning, young)), ReviewCard.direction.in_(WORD_DIRECTIONS),
+        ).order_by(ReviewCard.id))
+        started_learning = False
+        for card in cards:
+            if card.word_id == learning and started_learning:
+                continue
+            card.last_review = utcnow()
+            card.state = fsrs.State.Review.value
+            card.stability = MATURE_DAYS if card.word_id == learning else MATURE_DAYS - 1
+            started_learning |= card.word_id == learning
+        await session.commit()
+
+    folders = await send_list(context)
+    assert labels(folders)[1:3] == ["🌱 Learning (1)", "🌿 In review (1)"]
+    assert "γράφω" in (await tap(context, kb.STAGE, arg=Stage.LEARNING)).args[0]
+    assert "τρώω" in (await tap(context, kb.STAGE, arg=Stage.YOUNG)).args[0]
+
+
 async def test_pagination(sessionmaker, context):
     for i in range(23):
         await add_word(sessionmaker, f"λέξη{i:02}", f"word {i}")
@@ -229,12 +252,12 @@ async def test_review_survives_word_deleted_mid_card(sessionmaker, context):
     update.effective_user.id = TELEGRAM_ID
     update.message.reply_text = AsyncMock(return_value=MagicMock(chat_id=TELEGRAM_ID, message_id=1))
     await review.review_command(update, context)
-    card_id = context.user_data[review.SESSION_KEY].challenge.card_id
+    presentation_id = context.user_data[review.SESSION_KEY].challenge.presentation_id
 
     await tap(context, kb.CONFIRM_DELETE, word_id)  # deletes the word on screen (first added)
 
     query = MagicMock()
-    query.callback_query.data = review_kb.callback(review_kb.SHOW, card_id)
+    query.callback_query.data = review_kb.callback(review_kb.SHOW, presentation_id)
     query.callback_query.from_user.id = TELEGRAM_ID
     query.callback_query.answer = AsyncMock()
     query.callback_query.edit_message_text = AsyncMock()

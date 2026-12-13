@@ -3,7 +3,7 @@ from enum import IntEnum, StrEnum
 from typing import TYPE_CHECKING
 
 import fsrs
-from sqlalchemy import Enum, ForeignKey, UniqueConstraint
+from sqlalchemy import Enum, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from language_learning_bot.db.base import Base
@@ -122,6 +122,7 @@ class ReviewLog(Base):
     """One answer given during review. Used for stats and quiz mode selection."""
 
     __tablename__ = "review_logs"
+    __table_args__ = (Index("ix_review_logs_card_reviewed_at", "review_card_id", "reviewed_at"),)
 
     id: Mapped[int] = mapped_column(
         primary_key=True,
@@ -130,7 +131,6 @@ class ReviewLog(Base):
 
     review_card_id: Mapped[int] = mapped_column(
         ForeignKey("review_cards.id", ondelete="CASCADE"),
-        index=True,
     )
 
     # fsrs.Rating value: 1 = Again, 2 = Hard, 3 = Good, 4 = Easy

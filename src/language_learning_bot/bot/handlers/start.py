@@ -9,6 +9,7 @@ from telegram.ext import (
 )
 
 from language_learning_bot.bot.commands import set_chat_menu
+from language_learning_bot.bot.decks import deck_changed
 from language_learning_bot.bot.keyboards.settings import (
     NATIVE_PREFIX,
     STUDY_PREFIX,
@@ -80,7 +81,10 @@ async def choose_native_language(update: Update, context: ContextTypes.DEFAULT_T
         )
         # The studied language can't stay the same as the new one, even if the next question goes unanswered
         study_language = None if user.study_language == code else user.study_language
+        changed = (user.native_language, user.study_language) != (code, study_language)
         await repo.update(user, native_language=code, study_language=study_language)
+        if changed:
+            deck_changed(context.user_data)
 
     await set_chat_menu(context.bot, query.from_user.id, code)
     await query.edit_message_text(t("onboarding.choose_study", ui=code), reply_markup=study_language_keyboard(code))
@@ -102,8 +106,9 @@ async def choose_study_language(update: Update, context: ContextTypes.DEFAULT_TY
             first_name=query.from_user.first_name,
         )
         native = user.native_language
-        if native and native != code:
+        if native and native != code and user.study_language != code:
             user = await repo.update(user, study_language=code)
+            deck_changed(context.user_data)
 
     if not native:
         # Old keyboard tapped out of order: restart from the native language

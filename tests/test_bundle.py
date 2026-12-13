@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from language_learning_bot.config import settings
 from language_learning_bot.bot.handlers import bundle
 from language_learning_bot.i18n import set_language
 from language_learning_bot.models.word import PartOfSpeech
@@ -95,6 +96,8 @@ def test_bundle_uses_the_topic_translation_and_dictionary_forms():
 
 @pytest.fixture
 async def sessionmaker(engine, monkeypatch):
+    monkeypatch.setattr(settings, "ai_backend", "codex")
+    monkeypatch.setattr(settings, "ai_allowed_user_ids", frozenset({TELEGRAM_ID}))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(bundle, "SessionLocal", maker)
 
@@ -302,3 +305,19 @@ async def test_needs_the_ai(sessionmaker):
 async def test_ai_failure(sessionmaker):
     _, status = await run_command(make_context(FakeSource(error=True), ["slang"]))
     assert "Couldn't make the list" in status.edit_text.await_args.args[0]
+
+
+async def test_bundle_expires_after_native_language_changes(sessionmaker):
+    context = make_context(FakeSource(), ["slang"])
+    before = await lemmas(sessionmaker)
+    await run_command(context)
+    [bundle_id] = context.user_data[bundle.BUNDLES_KEY]
+    async with sessionmaker() as session:
+        users = UserRepository(session)
+        user = await users.get_by_telegram_id(TELEGRAM_ID)
+        await users.update(user, native_language="en", study_language=None)
+
+    message = await tap(context, bundle.ADD, bundle_id)
+
+    assert "no longer available" in message.reply_text.await_args.args[0]
+    assert await lemmas(sessionmaker) == before

@@ -23,29 +23,25 @@ async def load_queue(
     now: datetime,
     word_ids: set[int] | None = None,
 ) -> tuple[list[ReviewCard], Queue]:
-    """All of the user's cards in `language` and the queue built from them.
+    """The scheduling cards in scope and the queue built from them.
     `word_ids`: only queue these words (a list), without the daily limits."""
 
-    cards = await repo.all_cards(user.id, language)
-    today = day_start(now, user.tz)
-    introduced_today = await repo.count_new_introduced_since(user.id, language, today)
-    forms_introduced_today = await repo.count_new_introduced_since(user.id, language, today, forms=True)
-
-    new_allowance = settings.new_cards_per_day - introduced_today
-    new_forms_allowance = settings.new_forms_per_day - forms_introduced_today
-    queued = cards
+    cards = await repo.scheduling_cards(user.id, language, word_ids)
     if word_ids is not None:
-        queued = [card for card in cards if card.word_id in word_ids]
-        new_allowance = new_forms_allowance = len(queued)
+        new_allowance = new_forms_allowance = len(cards)
+    else:
+        introduced, forms_introduced = await repo.count_new_introductions(user.id, language, day_start(now, user.tz))
+        new_allowance = settings.new_cards_per_day - introduced
+        new_forms_allowance = settings.new_forms_per_day - forms_introduced
 
     profile = STUDY_LANGUAGES[language]
     queue = build_queue(
-        queued,
+        cards,
         now,
         new_allowance=new_allowance,
         learn_ahead=timedelta(minutes=settings.learn_ahead_minutes),
         tz=user.tz,
         new_forms_allowance=new_forms_allowance,
-        has_forms=lambda card: bool(profile.form_questions(CardData.from_word(card.word))),
+        has_forms=lambda card: bool(profile.form_questions(CardData.from_word_summary(card.word))),
     )
     return cards, queue

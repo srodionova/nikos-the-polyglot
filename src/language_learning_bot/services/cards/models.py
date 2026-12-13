@@ -28,3 +28,8 @@ class CardData(BaseModel):
     @classmethod
     def from_word(cls, word: Word) -> "CardData":
         return cls.model_validate(word, from_attributes=True)
+
+    @classmethod
+    def from_word_summary(cls, word: Word) -> "CardData":
+        """Only the fields needed for headwords, form eligibility and list labels."""
+        return cls(lemma=word.lemma, part_of_speech=word.part_of_speech, translation=word.translation, forms=word.forms)

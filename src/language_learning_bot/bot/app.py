@@ -1,4 +1,5 @@
 import logging
+from traceback import extract_tb
 
 from telegram import Update
 from telegram.error import TelegramError
@@ -18,6 +19,7 @@ from language_learning_bot.bot.handlers import (
     words,
 )
 from language_learning_bot.bot.commands import set_chat_menu, set_default_menus
+from language_learning_bot.bot.updates import LearnerUpdateProcessor, set_update_user
 from language_learning_bot.config import settings
 from language_learning_bot.db.session import SessionLocal, engine
 from language_learning_bot.i18n import set_language, t
@@ -25,6 +27,7 @@ from language_learning_bot.languages import STUDY_LANGUAGES
 from language_learning_bot.repositories.users import UserRepository
 from language_learning_bot.services.bundles import AgentBundleSource
 from language_learning_bot.services.cards.generator import CodexCardGenerator, CardGenerator
+from language_learning_bot.services.cards.openai_api import ai_allowed, set_ai_actor
 from language_learning_bot.services.dictionary.generator import DictionaryCardGenerator
 from language_learning_bot.services.dictionary.importer import (
     dictionary_path,
@@ -65,6 +68,7 @@ def build_application() -> Application:
     application = (
         Application.builder()
         .token(settings.bot_token)
+        .concurrent_updates(LearnerUpdateProcessor(settings.bot_concurrent_updates))
         .post_init(_on_startup)
         .post_shutdown(_on_shutdown)
         .build()
@@ -75,6 +79,7 @@ def build_application() -> Application:
     application.bot_data[add_word.FALLBACK_KEY] = CodexCardGenerator() if use_fallback else None
     # The AI picks a bundle's words, so bundles need it on in either card source mode
     use_ai = settings.card_source == "agent" or settings.agent_fallback
+    use_background_ai = use_ai and settings.ai_backend == "codex" and ai_allowed(settings.ai_background_user_id)
     application.bot_data[bundle.SOURCE_KEY] = AgentBundleSource() if use_ai else None
 
     # Optional: without them /suggest says how to build them
@@ -107,7 +112,7 @@ def build_application() -> Application:
 
     application.add_error_handler(_on_error)
     reminders.schedule_jobs(application)
-    if use_ai:
+    if use_background_ai:
         application.job_queue.run_repeating(
             _fill_memory_hooks, interval=HOOK_INTERVAL_SECONDS, first=20, data=AgentHookSource(),
         )
@@ -115,7 +120,7 @@ def build_application() -> Application:
             _help_with_leeches, interval=HOOK_INTERVAL_SECONDS, first=60, data=leeches.AgentLeechSource(),
         )
     application.job_queue.run_repeating(
-        _fill_examples, interval=HOOK_INTERVAL_SECONDS, first=40, data=_example_finder(application, use_ai),
+        _fill_examples, interval=HOOK_INTERVAL_SECONDS, first=40, data=_example_finder(application, use_background_ai),
     )
 
     return application
@@ -165,31 +170,47 @@ def _example_finder(application: Application, use_ai: bool) -> ExampleFinder:
 
 
 async def _fill_examples(context: ContextTypes.DEFAULT_TYPE) -> None:
+    set_ai_actor(settings.ai_background_user_id or None)
     await context.job.data.fill_next_batch()
 
 
 async def _set_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    set_ai_actor(update.effective_user.id if update.effective_user else None)
     if update.effective_user is None:
+        set_update_user(None)
+        set_language(None)
         return
+    telegram_id = update.effective_user.id
     async with SessionLocal() as session:
-        user = await UserRepository(session).get_by_telegram_id(update.effective_user.id)
+        user = await UserRepository(session).get_by_telegram_id(telegram_id)
+    set_update_user(telegram_id, user)
     set_language(user.native_language if user else None)
 
 
 async def _help_with_leeches(context: ContextTypes.DEFAULT_TYPE) -> None:
+    set_ai_actor(settings.ai_background_user_id or None)
     await leeches.fill_next_batch(context.job.data)
 
 
 async def _fill_memory_hooks(context: ContextTypes.DEFAULT_TYPE) -> None:
+    set_ai_actor(settings.ai_background_user_id or None)
     await fill_next_batch(context.job.data)
 
 
 async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Log the failure and tell the learner, so a command never goes silently unanswered."""
-    logger.error("Update %s failed", update, exc_info=context.error)
+    error = context.error
+    frames = extract_tb(error.__traceback__) if error is not None else []
+    origin = next((frame.name for frame in reversed(frames) if "/language_learning_bot/" in frame.filename), "unknown")
+    logger.error(
+        "Update %s failed in %s (%s)",
+        update.update_id if isinstance(update, Update) else None,
+        origin,
+        type(error).__name__,
+    )
     if not isinstance(update, Update) or update.effective_chat is None:
         return
     try:
         await update.effective_chat.send_message(t("common.error"))
-    except TelegramError:
-        logger.exception("Couldn't report the error to the chat")
+    except TelegramError as error:
+        logger.warning("Could not report the error to the chat (%s)", type(error).__name__)

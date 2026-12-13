@@ -14,6 +14,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from language_learning_bot.services.cards.models import Example
+from language_learning_bot.services.dictionary.readonly import ReadOnlySQLite
 
 MIN_WORDS = 4
 MAX_WORDS = 12
@@ -99,11 +100,7 @@ def build_sentences(study: Path, translations: Path, links: Path, output: Path) 
 class SentenceIndex:
 
     def __init__(self, path: Path):
-        if not path.exists():
-            raise FileNotFoundError(path)
-
-        # Read-only; lookups run in a worker thread
-        self._connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        self._database = ReadOnlySQLite(path)
 
     def find(self, forms: Iterable[str], limit: int = 2) -> list[Example]:
         """Sentences using any of the word's `forms` (exact spelling, accents included), best first."""
@@ -113,7 +110,7 @@ class SentenceIndex:
             return []
 
         placeholders = ",".join("?" * len(wanted))
-        rows = self._connection.execute(
+        rows = self._database.fetch_all(
             f"""
             SELECT DISTINCT s.id, s.text, s.translation
             FROM sentence_words w JOIN sentences s ON s.id = w.sentence_id
@@ -122,7 +119,7 @@ class SentenceIndex:
             LIMIT ?
             """,
             (*wanted, BEST_LENGTH, limit),
-        ).fetchall()
+        )
 
         examples = []
         for _, text, translation in rows:

@@ -1,9 +1,10 @@
-"""Card generation with the Codex CLI."""
+"""Card generation with the configured text backend."""
 
 import asyncio
 import json
 import os
 import shutil
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from dataclasses import dataclass
@@ -14,9 +15,14 @@ from pydantic import BaseModel, ValidationError
 from language_learning_bot.config import settings
 from language_learning_bot.languages.base import LanguageProfile, NativeLanguage
 from language_learning_bot.services.cards.models import CardData
+from language_learning_bot.services.cards.openai_api import APIRequestError, generation_slot, request_json
 
 class CardGenerationError(Exception):
     """Generation failed for a technical reason (CLI error, timeout, bad output)."""
+
+    def __init__(self, message: str = "", *, message_key: str | None = None):
+        super().__init__(message)
+        self.message_key = message_key
 
 
 @dataclass
@@ -82,7 +88,7 @@ class CodexCardGenerator:
             model=self.model,
             effort=self.effort,
             timeout_seconds=self.timeout_seconds,
-            label=f"card for {text!r}",
+            label="card",
         )
 
         # Raises InvalidInput for non-words
@@ -98,13 +104,25 @@ async def ask_structured[T: BaseModel](
     timeout_seconds: float = settings.card_timeout_seconds,
     label: str = "response",
 ) -> T:
-    """Request and validate one structured response from Codex."""
+    """Request and validate one structured response."""
+    backend = settings.ai_backend
     try:
         async with asyncio.timeout(timeout_seconds):
-            output = await _run_codex(system_prompt, prompt, _strict_schema(response_model), model, effort)
+            schema = _strict_schema(response_model)
+            async with generation_slot(system_prompt, prompt):
+                if backend == "openai":
+                    output = await request_json(system_prompt, prompt, schema, model, effort)
+                elif backend == "codex":
+                    output = await _run_codex(system_prompt, prompt, schema, model, effort)
+                else:
+                    raise CardGenerationError(f"Unknown AI backend: {backend}")
         return response_model.model_validate_json(output)
+    except APIRequestError as error:
+        raise CardGenerationError(str(error), message_key=error.message_key) from None
+    except sqlite3.Error:
+        raise CardGenerationError("Could not check the AI usage quota") from None
     except TimeoutError as error:
-        raise CardGenerationError(f"Codex took too long for the {label}") from error
+        raise CardGenerationError(f"AI took too long for the {label}") from error
     except FileNotFoundError as error:
         raise CardGenerationError(
             "Codex CLI was not found. Set CODEX_EXECUTABLE to its absolute path or install it on PATH."
@@ -112,7 +130,7 @@ async def ask_structured[T: BaseModel](
     except OSError as error:
         raise CardGenerationError(f"Could not run Codex for the {label}: {error}") from error
     except ValidationError as error:
-        raise CardGenerationError(f"Codex returned the {label} in an unexpected shape") from error
+        raise CardGenerationError(f"AI returned the {label} in an unexpected shape") from error
 
 
 def _strict_schema(response_model: type[BaseModel]) -> dict:

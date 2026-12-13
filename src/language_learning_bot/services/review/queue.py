@@ -103,12 +103,11 @@ def build_queue(
 
 def _forms_ready(card: ReviewCard, has_forms: Callable[[ReviewCard], bool]) -> bool:
     """A forms card takes part once the word has forms and, for a new one, is known by heart."""
-    if not has_forms(card):
-        return False
-    if card.last_review is not None:
-        return True
-    recall = _sibling(card, Direction.RECALL)
-    return recall is not None and recall.last_review is not None and recall.state == fsrs.State.Review.value
+    if card.last_review is None:
+        recall = _sibling(card, Direction.RECALL)
+        if recall is None or recall.last_review is None or recall.state != fsrs.State.Review.value:
+            return False
+    return has_forms(card)
 
 
 def _sibling(card: ReviewCard, direction: Direction) -> ReviewCard | None:

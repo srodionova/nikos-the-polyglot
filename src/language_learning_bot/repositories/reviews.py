@@ -1,12 +1,15 @@
-from datetime import datetime
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import fsrs
-from sqlalchemy import case, func, select
+from sqlalchemy import case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import contains_eager, selectinload
+from sqlalchemy.orm import contains_eager
+from sqlalchemy.orm.attributes import set_committed_value
 
 from language_learning_bot.models.review import Confidence, Direction, QuizMode, ReviewCard, ReviewLog
 from language_learning_bot.models.word import Word
+from language_learning_bot.services.stats import DailyReviews, summarize_reviews
 
 
 class ReviewRepository:
@@ -43,6 +46,7 @@ class ReviewRepository:
         result = await self.session.execute(
             select(ReviewCard)
             .join(ReviewCard.word)
+            .options(contains_eager(ReviewCard.word).raiseload(Word.review_cards))
             .where(
                 ReviewCard.id == card_id,
                 Word.user_id == user_id,
@@ -51,44 +55,73 @@ class ReviewRepository:
 
         return result.unique().scalar_one_or_none()
 
-    async def count_new_introduced_since(
-        self,
-        user_id: int,
-        language: str,
-        since: datetime,
-        forms: bool = False,
-    ) -> int:
-        """Word cards (or with `forms`, forms cards) whose very first review happened at or after `since`."""
-
-        first_reviews = (
-            select(func.min(ReviewLog.reviewed_at).label("first_review"))
-            .join(ReviewCard, ReviewCard.id == ReviewLog.review_card_id)
-            .join(Word, Word.id == ReviewCard.word_id)
-            .where(
-                Word.user_id == user_id,
-                Word.language == language,
-                (ReviewCard.direction == Direction.FORMS) if forms else (ReviewCard.direction != Direction.FORMS),
+    async def scheduling_cards(
+        self, user_id: int, language: str, word_ids: set[int] | None = None,
+    ) -> list[ReviewCard]:
+        """Load schedule state and form eligibility without examples, notes or a second sibling query."""
+        query = (
+            select(ReviewCard)
+            .join(ReviewCard.word)
+            .options(
+                contains_eager(ReviewCard.word)
+                .load_only(Word.lemma, Word.part_of_speech, Word.translation, Word.forms, Word.created_at)
+                .raiseload(Word.review_cards)
             )
-            .group_by(ReviewLog.review_card_id)
-            .subquery()
+            .where(Word.user_id == user_id, Word.language == language)
         )
+        if word_ids is not None:
+            query = query.where(ReviewCard.word_id.in_(word_ids))
+        result = await self.session.scalars(query)
+        cards = list(result)
+        siblings: dict[int, list[ReviewCard]] = {}
+        for card in cards:
+            siblings.setdefault(card.word_id, []).append(card)
+        for word_cards in siblings.values():
+            set_committed_value(word_cards[0].word, "review_cards", word_cards)
+        return cards
 
-        result = await self.session.execute(
-            select(func.count()).select_from(first_reviews).where(first_reviews.c.first_review >= since)
-        )
+    async def exists(self, card_id: int, user_id: int) -> bool:
+        return bool(await self.session.scalar(
+            select(exists().where(ReviewCard.id == card_id, ReviewCard.word_id == Word.id, Word.user_id == user_id))
+        ))
 
-        return result.scalar_one()
-
-    async def reviews_since(
+    async def count_new_introductions(
         self,
         user_id: int,
         language: str,
         since: datetime,
-    ) -> list[tuple[datetime, int]]:
-        """(reviewed_at, rating) of every answer since `since`."""
+    ) -> tuple[int, int]:
+        """Meaning and forms cards whose first review happened at or after `since`."""
 
+        first_review = (
+            select(ReviewLog.reviewed_at)
+            .where(ReviewLog.review_card_id == ReviewCard.id)
+            .order_by(ReviewLog.reviewed_at)
+            .limit(1)
+            .scalar_subquery()
+        )
+        forms = ReviewCard.direction == Direction.FORMS
         result = await self.session.execute(
-            select(ReviewLog.reviewed_at, ReviewLog.rating)
+            select(func.count().filter(~forms), func.count().filter(forms))
+            .select_from(ReviewCard)
+            .join(ReviewCard.word)
+            .where(Word.user_id == user_id, Word.language == language, first_review >= since)
+        )
+
+        meaning_count, forms_count = result.one()
+        return meaning_count, forms_count
+
+    async def reviews_per_day(
+        self,
+        user_id: int,
+        language: str,
+        since: datetime,
+        tz: ZoneInfo,
+    ) -> DailyReviews:
+        """Return at most one row per local day on SQLite, respecting DST and the exact cutoff."""
+
+        history = (
+            select(ReviewLog)
             .join(ReviewCard, ReviewCard.id == ReviewLog.review_card_id)
             .join(Word, Word.id == ReviewCard.word_id)
             .where(
@@ -97,8 +130,17 @@ class ReviewRepository:
                 ReviewLog.reviewed_at >= since,
             )
         )
+        if self.session.get_bind().dialect.name != "sqlite":
+            result = await self.session.execute(history.with_only_columns(ReviewLog.reviewed_at, ReviewLog.rating))
+            return summarize_reviews(((at, rating) for at, rating in result), tz)
 
-        return [(reviewed_at, rating) for reviewed_at, rating in result]
+        day = (
+            func.date(ReviewLog.reviewed_at) if tz.key == "UTC"
+            else func.nikos_local_day(ReviewLog.reviewed_at, tz.key)
+        )
+        correct = func.count().filter(ReviewLog.rating != fsrs.Rating.Again.value)
+        result = await self.session.execute(history.with_only_columns(day, func.count(), correct).group_by(day))
+        return {date.fromisoformat(day): (count, right) for day, count, right in result}
 
     async def record(
         self,

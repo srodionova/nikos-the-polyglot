@@ -48,7 +48,7 @@ async def tap(handler, data: str, bot=None):
     tg_user(update.callback_query.from_user)
     update.callback_query.answer = AsyncMock()
     update.callback_query.edit_message_text = AsyncMock()
-    await handler(update, SimpleNamespace(bot=bot or AsyncMock()))
+    await handler(update, SimpleNamespace(user_data={}, bot=bot or AsyncMock()))
     return update.callback_query.edit_message_text.await_args
 
 

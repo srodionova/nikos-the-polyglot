@@ -26,6 +26,8 @@ GRAFO_EXAMPLE = {"text": "Χθες έγραψα ένα γράμμα.", "translat
 
 @pytest.fixture
 async def sessionmaker(engine, monkeypatch):
+    monkeypatch.setattr(settings, "ai_backend", "codex")
+    monkeypatch.setattr(settings, "ai_allowed_user_ids", frozenset({TELEGRAM_ID}))
     maker = async_sessionmaker(engine, expire_on_commit=False)
     monkeypatch.setattr(review, "SessionLocal", maker)
 
@@ -119,6 +121,10 @@ async def tap(
     context, action: str, card_id: int | None = None, arg: int | None = None, *, message_id: int = 900,
 ) -> MagicMock:
     update = MagicMock()
+    session = context.user_data.get(review.SESSION_KEY)
+    current = session.challenge if session is not None else None
+    if current is not None and current.card_id == card_id and action != kb.MORE:
+        card_id = current.presentation_id
     update.callback_query.data = kb.callback(action, card_id, arg)
     update.callback_query.from_user.id = TELEGRAM_ID
     update.callback_query.message = sent_message()
@@ -129,6 +135,13 @@ async def tap(
     update.callback_query.edit_message_reply_markup = AsyncMock()
     await review.on_callback(update, context)
     return update.callback_query
+
+
+async def rate(context, rating: fsrs.Rating) -> MagicMock:
+    current = challenge(context)
+    if current.phase is review.Phase.QUESTION:
+        await tap(context, kb.SHOW, current.card_id)
+    return await tap(context, kb.RATE, current.presentation_id, rating)
 
 
 def screen(query) -> str:
@@ -171,7 +184,7 @@ async def test_full_flashcard_round(sessionmaker, context):
     # FSRS fuzzes review intervals by a day or two, so only check it's measured in days
     assert labels[3].startswith("😎 ") and labels[3].endswith("d")
 
-    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+    query = await rate(context, fsrs.Rating.Good)
     assert "🙂 Good · next in 10m" in screen(query)
 
     [log] = await logs(sessionmaker)
@@ -194,7 +207,7 @@ async def test_turning_down_a_memory_hook(sessionmaker, context):
     assert "🧠 👎" in buttons(shown)
 
     update = MagicMock()
-    update.callback_query.data = kb.callback(kb.BAD_HOOK, card_id)
+    update.callback_query.data = kb.callback(kb.BAD_HOOK, challenge(context).presentation_id)
     update.callback_query.from_user.id = TELEGRAM_ID
     update.callback_query.answer = AsyncMock()
     update.callback_query.edit_message_text = AsyncMock()
@@ -212,7 +225,7 @@ async def test_turning_down_a_memory_hook(sessionmaker, context):
     assert word.memory_hook is None
     assert word.rejected_hooks == ["a far-fetched pun"]
 
-    await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+    await rate(context, fsrs.Rating.Good)
     assert len(await logs(sessionmaker)) == 1
 
 
@@ -253,7 +266,7 @@ async def test_last_learning_card_comes_back_early_with_note(sessionmaker, conte
     await start_review(context)
     card_id = challenge(context).card_id
 
-    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+    query = await rate(context, fsrs.Rating.Good)
 
     assert challenge(context).card_id == card_id
     assert "comes back early" in screen(query)
@@ -268,7 +281,7 @@ async def test_rated_card_does_not_repeat_while_other_words_wait(sessionmaker, c
     shown, screens = [], []
     for _ in range(3):
         card_id = challenge(context).card_id
-        query = await tap(context, kb.RATE, card_id, rating)
+        query = await rate(context, rating)
         shown.append(card_id)
         screens.append(screen(query))
 
@@ -282,7 +295,7 @@ async def test_easy_finishes_session_with_summary(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)
 
-    query = await tap(context, kb.RATE, challenge(context).card_id, fsrs.Rating.Easy)
+    query = await rate(context, fsrs.Rating.Easy)
 
     assert "All done for now" in screen(query)
     assert "Reviewed: 1" in screen(query)
@@ -296,7 +309,7 @@ async def test_cards_in_order_words_were_added(sessionmaker, context):
     assert "<b>πρώτο</b>" in front
     assert "2 left" in front
 
-    query = await tap(context, kb.RATE, challenge(context).card_id, fsrs.Rating.Easy)
+    query = await rate(context, fsrs.Rating.Easy)
 
     assert "<b>δεύτερο</b>" in screen(query)
 
@@ -359,7 +372,7 @@ async def test_listen_sends_word_and_example_then_clears_on_rating(sessionmaker,
     query.edit_message_text.assert_not_awaited()  # the answer stays on screen
     context.bot.delete_message.assert_not_awaited()
 
-    await tap(context, kb.RATE, card_id, fsrs.Rating.Good)
+    await rate(context, fsrs.Rating.Good)
 
     assert context.bot.delete_message.await_args.args[1] == 77
 
@@ -372,6 +385,7 @@ async def test_listen_says_so_when_the_audio_fails(sessionmaker, context, monkey
     await add_words(sessionmaker, "γράφω")
 
     await start_review(context)
+    await tap(context, kb.SHOW, challenge(context).card_id)
     await tap(context, kb.LISTEN, challenge(context).card_id)
 
     assert "Couldn't make the audio" in context.bot.send_message.await_args.args[1]
@@ -385,7 +399,7 @@ async def test_confidence_is_logged_and_a_sure_mistake_is_pointed_out(sessionmak
     query = await tap(context, kb.SHOW, card_id, Confidence.SURE.value)
     assert "👉" in screen(query)  # the same tap reveals the answer
 
-    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Again)
+    query = await rate(context, fsrs.Rating.Again)
 
     assert "You felt sure" in screen(query)
     assert (await logs(sessionmaker))[0].confidence == Confidence.SURE
@@ -397,7 +411,7 @@ async def test_unsure_mistake_gets_no_remark(sessionmaker, context):
     await start_review(context)
     card_id = challenge(context).card_id
     await tap(context, kb.SHOW, card_id, Confidence.NO_IDEA.value)
-    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Again)
+    query = await rate(context, fsrs.Rating.Again)
 
     assert "You felt sure" not in screen(query)
 
@@ -405,12 +419,31 @@ async def test_unsure_mistake_gets_no_remark(sessionmaker, context):
 async def test_stale_button_is_rejected(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)
-    card_id = challenge(context).card_id
-    await tap(context, kb.RATE, card_id, fsrs.Rating.Easy)
+    current = challenge(context)
+    await tap(context, kb.SHOW, current.card_id)
+    await tap(context, kb.RATE, current.presentation_id, fsrs.Rating.Easy)
 
-    query = await tap(context, kb.RATE, card_id, fsrs.Rating.Easy)  # double tap
+    query = await tap(context, kb.RATE, current.presentation_id, fsrs.Rating.Easy)
 
     assert "no longer active" in query.answer.await_args.args[0]
+    assert len(await logs(sessionmaker)) == 1
+
+
+async def test_old_rating_cannot_rate_the_same_card_when_it_returns_early(sessionmaker, context):
+    await add_words(sessionmaker, "γράφω")
+    await start_review(context)
+    first = challenge(context)
+    premature = await tap(context, kb.RATE, first.presentation_id, fsrs.Rating.Good)
+    assert "no longer active" in premature.answer.await_args.args[0]
+    assert await logs(sessionmaker) == []
+
+    await rate(context, fsrs.Rating.Good)
+    next_challenge = challenge(context)
+    assert next_challenge.card_id == first.card_id
+    await tap(context, kb.SHOW, next_challenge.card_id)
+    stale = await tap(context, kb.RATE, first.presentation_id, fsrs.Rating.Good)
+    assert "no longer active" in stale.answer.await_args.args[0]
+    stale.edit_message_reply_markup.assert_not_awaited()
     assert len(await logs(sessionmaker)) == 1
 
 
@@ -429,7 +462,7 @@ async def test_daily_new_card_limit(sessionmaker, context, monkeypatch):
     await add_words(sessionmaker, "πρώτο", "δεύτερο")
 
     await start_review(context)
-    query = await tap(context, kb.RATE, challenge(context).card_id, fsrs.Rating.Easy)
+    query = await rate(context, fsrs.Rating.Easy)
 
     assert "All done for now" in screen(query)  # δεύτερο waits for tomorrow
 
@@ -681,7 +714,7 @@ async def test_skip_learning_card_counts_as_good(sessionmaker, context):
     await add_words(sessionmaker, "γράφω")
     await start_review(context)
     card_id = challenge(context).card_id
-    await tap(context, kb.RATE, card_id, fsrs.Rating.Again)  # now in a learning step, shown again
+    await rate(context, fsrs.Rating.Again)  # now in a learning step, shown again
 
     await tap(context, kb.SKIP, card_id)
 
@@ -714,7 +747,7 @@ async def test_skip_not_accepted_for_quiz_modes(sessionmaker, context):
 async def test_flashcard_rating_not_accepted_for_typing_question(sessionmaker, context):
     await start_typed(sessionmaker, context, stability=30)
 
-    query = await tap(context, kb.RATE, challenge(context).card_id, fsrs.Rating.Easy)
+    query = await tap(context, kb.RATE, challenge(context).presentation_id, fsrs.Rating.Easy)
 
     assert "no longer active" in query.answer.await_args.args[0]
     assert await logs(sessionmaker) == []

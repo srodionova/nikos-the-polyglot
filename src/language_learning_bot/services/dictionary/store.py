@@ -8,7 +8,7 @@ Schema:
 """
 
 import itertools
-import sqlite3
+from array import array
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,6 +20,7 @@ from rapidfuzz.distance import OSA
 from language_learning_bot.models.word import PartOfSpeech
 from language_learning_bot.services.cards.models import CardData
 from language_learning_bot.services.dictionary.normalize import normalize
+from language_learning_bot.services.dictionary.readonly import ReadOnlySQLite
 
 SCHEMA = """
 CREATE TABLE entries (
@@ -71,35 +72,31 @@ class DictionaryStore:
 
     def __init__(self, path: Path, sound_key: Callable[[str], str] = normalize):
         """`sound_key`: the language's spelling-to-sound key for typo matching (see LanguageProfile.sound_key)."""
-        if not path.exists():
-            raise FileNotFoundError(path)
         self._sound_key = sound_key
-
-        # Read-only; lookups run in a worker thread
-        self._connection = sqlite3.connect(
-            f"file:{path}?mode=ro",
-            uri=True,
-            check_same_thread=False,
-        )
+        self._database = ReadOnlySQLite(path)
 
         # For typo-tolerant lookups: every stored form grouped by how it sounds
         self._keys_by_sound: dict[str, list[str]] = defaultdict(list)
-        for (key,) in self._connection.execute("SELECT DISTINCT key FROM forms"):
-            self._keys_by_sound[sound_key(key)].append(key)
+        with self._database.rows("SELECT DISTINCT key FROM forms") as rows:
+            for (key,) in rows:
+                self._keys_by_sound[sound_key(key)].append(key)
         self._sounds = list(self._keys_by_sound)
+        self._sound_positions_by_length: dict[int, array] = defaultdict(lambda: array("I"))
+        for position, sound in enumerate(self._sounds):
+            self._sound_positions_by_length[len(sound)].append(position)
 
     def lookup(self, text: str, limit: int = 5) -> list[Match]:
         """Entries that have `text` as their lemma or one of their forms, best first."""
 
         text = text.strip()
-        rows = self._connection.execute(
+        rows = self._database.fetch_all(
             """
             SELECT e.id, e.card, e.sense_count, f.form, f.description, f.is_lemma
             FROM forms f JOIN entries e ON e.id = f.entry_id
             WHERE f.key = ?
             """,
             (normalize(text),),
-        ).fetchall()
+        )
 
         def rank(row):
             entry_id, _, _, form, _, is_lemma = row
@@ -151,14 +148,14 @@ class DictionaryStore:
     def word_forms(self, lemma: str, part_of_speech: PartOfSpeech) -> set[str]:
         """Every one-word form of `lemma` (exact spelling), from the entries of that part of speech if any."""
 
-        rows = self._connection.execute(
+        rows = self._database.fetch_all(
             """
             SELECT DISTINCT e.id, e.card
             FROM forms f JOIN entries e ON e.id = f.entry_id
             WHERE f.key = ? AND f.form = ? AND f.is_lemma = 1
             """,
             (normalize(lemma), lemma),
-        ).fetchall()
+        )
 
         by_pos = {
             entry_id: CardData.model_validate_json(card).part_of_speech
@@ -169,7 +166,7 @@ class DictionaryStore:
         forms = set()
         for entry_id in entry_ids:
             forms.update(
-                form for (form,) in self._connection.execute("SELECT form FROM forms WHERE entry_id = ?", (entry_id,))
+                form for (form,) in self._database.fetch_all("SELECT form FROM forms WHERE entry_id = ?", (entry_id,))
                 if " " not in form
             )
         return forms
@@ -186,12 +183,8 @@ class DictionaryStore:
         if not sound:
             return []
 
-        close_sounds = process.extract(
-            sound, self._sounds, scorer=OSA.distance, score_cutoff=max_typos(sound), limit=50,
-        )
-
         candidates = []
-        for close_sound, sound_distance, _ in close_sounds:
+        for close_sound, sound_distance in self._close_sounds(sound):
             for key in self._keys_by_sound[close_sound]:
                 letter_distance = OSA.distance(typed, key)
                 for match in self.lookup(key):
@@ -209,6 +202,25 @@ class DictionaryStore:
 
         return matches[:limit]
 
+    def _close_sounds(self, sound: str) -> list[tuple[str, int]]:
+        cutoff = max_typos(sound)
+        if cutoff == 0:
+            return [(sound, 0)] if sound in self._keys_by_sound else []
+
+        # Insertions and deletions bound the length difference for a valid edit distance.
+        close = []
+        for length in range(len(sound) - cutoff, len(sound) + cutoff + 1):
+            positions = self._sound_positions_by_length.get(length)
+            if not positions:
+                continue
+            matches = process.extract(
+                sound, (self._sounds[position] for position in positions),
+                scorer=OSA.distance, score_cutoff=cutoff, limit=50,
+            )
+            close.extend((value, distance, positions[index]) for value, distance, index in matches)
+        close.sort(key=lambda match: (match[1], match[2]))
+        return [(value, distance) for value, distance, _ in close[:50]]
+
     def suggest(self, text: str, limit: int = 5) -> list[str]:
         """Lemmas starting with `text` (accent-insensitive), for "did you mean" hints."""
 
@@ -216,7 +228,7 @@ class DictionaryStore:
         if len(prefix) < 3:
             return []
 
-        rows = self._connection.execute(
+        rows = self._database.fetch_all(
             """
             SELECT DISTINCT e.lemma
             FROM forms f JOIN entries e ON e.id = f.entry_id
@@ -225,9 +237,9 @@ class DictionaryStore:
             LIMIT ?
             """,
             (prefix, prefix + "￿", limit),
-        ).fetchall()
+        )
 
         return [lemma for (lemma,) in rows]
 
     def meta(self) -> dict[str, str]:
-        return dict(self._connection.execute("SELECT key, value FROM meta"))
+        return dict(self._database.fetch_all("SELECT key, value FROM meta"))

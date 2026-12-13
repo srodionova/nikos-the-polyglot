@@ -489,7 +489,7 @@ def _spelling_screen(challenge: Challenge) -> tuple[str, InlineKeyboardMarkup]:
     puzzle = challenge.spelling
     length = len(challenge.expected)
     slots = " ".join(list(puzzle.answer) + ["_"] * (length - len(puzzle.selected)))
-    html = f"{challenge.spelling_header}\n\n<code>{escape(slots)}</code>"
+    html = f"{challenge.spelling_header}\n\n<b>{escape(slots)}</b>"
     return html, kb.spelling_keyboard(challenge.card_id, puzzle.letters, puzzle.selected, length)
 
 

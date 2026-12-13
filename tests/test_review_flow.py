@@ -506,7 +506,7 @@ async def test_scheduled_spelling_records_the_result(sessionmaker, context, stab
     front = await start_review(context)
     current = challenge(context)
     assert current.mode == mode
-    assert "<code>_ _ _ _ _</code>" in front
+    assert "<b>_ _ _ _ _</b>" in front
     assert len(current.spelling.letters) == len(word) + (3 if mode is QuizMode.SPELLING_HARD else 0)
     answer = word if rating is fsrs.Rating.Good else word[::-1]
     for letter in answer:

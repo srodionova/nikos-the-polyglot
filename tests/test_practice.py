@@ -203,18 +203,33 @@ async def test_spelling_round_with_duplicate_letters_and_undo(sessionmaker, cont
     assert "✓ Check" not in buttons(start)
 
     first = puzzle.letters.index(word[0])
-    await tap(context, kb.SPELL_LETTER, current.card_id, first, message_id=700)
+    picked = await tap(context, kb.SPELL_LETTER, current.card_id, first, message_id=700)
+    assert "<b>γ _ _ _ _ _</b>" in screen(picked)
+    picked_tiles = picked.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+    selected_tile = picked_tiles[first // 6][first % 6]
+    assert selected_tile.text == f"{word[0]}\u0336"
+    assert selected_tile.style is None
+    assert buttons(picked)[:len(puzzle.letters)] == [
+        f"{letter}\u0336" if index == first else letter for index, letter in enumerate(puzzle.letters)
+    ]
     duplicate = await tap(context, kb.SPELL_LETTER, current.card_id, first, message_id=700)
     duplicate.edit_message_text.assert_not_awaited()
     assert puzzle.answer == word[0]
-    await tap(context, kb.SPELL_UNDO, current.card_id, message_id=700)
+    undone = await tap(context, kb.SPELL_UNDO, current.card_id, message_id=700)
     assert puzzle.answer == ""
+    undone_tiles = undone.edit_message_text.await_args.kwargs["reply_markup"].inline_keyboard
+    restored_tile = undone_tiles[first // 6][first % 6]
+    assert restored_tile.text == word[0]
+    assert restored_tile.style == "primary"
 
     for letter in word:
         index = next(i for i, tile in enumerate(puzzle.letters) if tile == letter and i not in puzzle.selected)
         filled = await tap(context, kb.SPELL_LETTER, current.card_id, index, message_id=700)
 
     assert "✓ Check" in buttons(filled)
+    assert buttons(filled)[:len(puzzle.letters)] == [
+        f"{letter}\u0336" if index in puzzle.selected else letter for index, letter in enumerate(puzzle.letters)
+    ]
     finished = await tap(context, kb.SPELL_CHECK, current.card_id, message_id=700)
     assert "Correct: 1 / 1" in screen(finished)
     assert await logs(sessionmaker) == []

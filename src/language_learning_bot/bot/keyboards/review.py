@@ -143,16 +143,20 @@ def typing_keyboard(card_id: int, next_hint: int | None = None) -> InlineKeyboar
 
 
 def spelling_keyboard(card_id: int, letters: list[str], selected: list[int], length: int) -> InlineKeyboardMarkup:
+    full = len(selected) == length
     tiles = [
-        InlineKeyboardButton(letter, callback_data=callback(SPELL_LETTER, card_id, index))
+        InlineKeyboardButton(
+            f"{letter}\u0336" if index in selected else letter,
+            callback_data=callback(SPELL_LETTER, card_id, index),
+            style=None if full or index in selected else "primary",
+        )
         for index, letter in enumerate(letters)
-        if len(selected) < length and index not in selected
     ]
     rows = [tiles[index:index + 6] for index in range(0, len(tiles), 6)]
     controls = []
     if selected:
         controls.append(InlineKeyboardButton(t("button.spell_undo"), callback_data=callback(SPELL_UNDO, card_id)))
-    if len(selected) == length:
+    if full:
         controls.append(InlineKeyboardButton(t("button.spell_check"), callback_data=callback(SPELL_CHECK, card_id)))
     if controls:
         rows.append(controls)
